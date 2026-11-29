@@ -53,6 +53,28 @@ export function drawStage(ctx, stage, frame) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, GY);
 
+  // Thin dusk clouds and distant birds above the ridges.
+  ctx.fillStyle = 'rgba(255, 180, 120, 0.16)';
+  for (const [cx, cy, cw] of [[220, 120, 260], [620, 84, 320], [1020, 140, 240]]) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, cw / 2, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + 40, cy + 14, cw / 3, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(24, 12, 36, 0.7)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i++) {
+    const bx = 300 + i * 170 + Math.sin(frame * 0.01 + i) * 8;
+    const by = 150 + (i % 3) * 22 + Math.sin(frame * 0.05 + i * 2) * 3;
+    ctx.beginPath();
+    ctx.moveTo(bx - 9, by);
+    ctx.quadraticCurveTo(bx - 3, by - 5, bx, by);
+    ctx.quadraticCurveTo(bx + 3, by - 5, bx + 9, by);
+    ctx.stroke();
+  }
+
   // Sun disc resting on the horizon, half hidden by the far ridge.
   const sunX = W * 0.5;
   const sunY = GY - 96;
@@ -91,8 +113,8 @@ export function drawStage(ctx, stage, frame) {
   terrace(ctx, stage, frame);
 
   // Stone gates flanking the arena, bases planted on the floor.
-  gate(ctx, 96, GY);
-  gate(ctx, 1104, GY);
+  gate(ctx, 96, GY, frame);
+  gate(ctx, 1104, GY, frame);
 
   // Arena floor: top surface, front face, tile seams, centre mark.
   floor(ctx, stage);
@@ -171,15 +193,27 @@ function terrace(ctx, stage, frame) {
   ctx.fillStyle = 'rgba(74, 53, 102, 0.55)';
   ctx.fillRect(0, topY + 36, FIELD.width, 4);
   ctx.fillRect(0, topY + 74, FIELD.width, 4);
-  // Crowd heads seated on the risers, bodies cut by the next riser.
+  // Crowd seated on the risers: varied shirts, heads and the odd
+  // raised arm, bodies cut by the next riser.
+  const shirts = ['#3a2a52', '#5c2e3e', '#274b5c', '#6b4a2a', '#43306b', '#2e5c46'];
   for (const head of stage.crowd) {
     const rowY = topY + 16 + head.row * 36;
     const bob = Math.sin(frame * 0.07 + head.bob) * 2.4;
+    ctx.fillStyle = shirts[Math.floor(head.tone * shirts.length) % shirts.length];
+    ctx.fillRect(head.x - head.r - 3, rowY + bob + head.r - 2, head.r * 2 + 6, 20);
     ctx.fillStyle = head.tone > 0.6 ? STAGE_COLORS.crowdLight : STAGE_COLORS.crowd;
     ctx.beginPath();
     ctx.arc(head.x, rowY + bob, head.r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillRect(head.x - head.r - 2, rowY + bob + head.r - 3, head.r * 2 + 4, 18);
+    if (head.tone > 0.82) {
+      ctx.strokeStyle = shirts[Math.floor(head.tone * shirts.length) % shirts.length];
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(head.x + head.r, rowY + bob + head.r);
+      ctx.lineTo(head.x + head.r + 7, rowY + bob - head.r - 6 + Math.sin(frame * 0.11 + head.bob) * 2);
+      ctx.stroke();
+    }
   }
   // Fence in front of the crowd, posts planted at the floor.
   ctx.fillStyle = STAGE_COLORS.fence;
@@ -189,7 +223,7 @@ function terrace(ctx, stage, frame) {
   }
 }
 
-function gate(ctx, x, baseY) {
+function gate(ctx, x, baseY, frame = 0) {
   const stone = STAGE_COLORS.gateStone;
   const wood = STAGE_COLORS.gateWood;
   const w = 128;
@@ -238,6 +272,24 @@ function gate(ctx, x, baseY) {
   ctx.strokeStyle = STAGE_COLORS.emblem;
   ctx.lineWidth = 2;
   ctx.strokeRect(x + w / 2 - 22, baseY - h + 58, 44, 30);
+  // Cloth banners hanging from the cross beam, hems swaying.
+  for (const bx of [x + 8, x + w - 26]) {
+    const sway = Math.sin(frame * 0.03 + bx * 0.05) * 3;
+    ctx.fillStyle = '#8c2f22';
+    ctx.beginPath();
+    ctx.moveTo(bx, baseY - h + 38);
+    ctx.lineTo(bx + 18, baseY - h + 38);
+    ctx.lineTo(bx + 18 + sway, baseY - h + 92);
+    ctx.lineTo(bx + 9 + sway, baseY - h + 84);
+    ctx.lineTo(bx + sway, baseY - h + 92);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = STAGE_COLORS.emblem;
+    ctx.fillRect(bx + 2, baseY - h + 44, 14, 3);
+    ctx.beginPath();
+    ctx.arc(bx + 9 + sway * 0.5, baseY - h + 62, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function floor(ctx, stage) {
@@ -253,6 +305,43 @@ function floor(ctx, stage) {
   ctx.fillRect(0, GY, FIELD.width, 4);
   ctx.fillStyle = 'rgba(255, 176, 58, 0.12)';
   ctx.fillRect(0, GY + 4, FIELD.width, 12);
+  // Stone tile seams on the fighting surface, narrowing with depth.
+  ctx.strokeStyle = 'rgba(20, 12, 36, 0.5)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 10; i++) {
+    const bx = (FIELD.width / 10) * i;
+    const tx = FIELD.width / 2 + (bx - FIELD.width / 2) * 0.82;
+    ctx.beginPath();
+    ctx.moveTo(tx, GY + 4);
+    ctx.lineTo(bx, GY + 30);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, GY + 16);
+  ctx.lineTo(FIELD.width, GY + 16);
+  ctx.stroke();
+  // Foreground corner rocks, low and grounded, clear of the fight.
+  ctx.fillStyle = '#150c24';
+  for (const [rx, rw] of [[0, 120], [FIELD.width - 120, 120]]) {
+    ctx.beginPath();
+    ctx.moveTo(rx, FIELD.height);
+    ctx.lineTo(rx, FIELD.height - 26);
+    ctx.lineTo(rx + rw * 0.45, FIELD.height - 40);
+    ctx.lineTo(rx + rw * 0.75, FIELD.height - 24);
+    ctx.lineTo(rx + rw, FIELD.height - 32);
+    ctx.lineTo(rx + rw, FIELD.height);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#241539';
+    ctx.beginPath();
+    ctx.moveTo(rx, FIELD.height - 26);
+    ctx.lineTo(rx + rw * 0.45, FIELD.height - 40);
+    ctx.lineTo(rx + rw * 0.75, FIELD.height - 24);
+    ctx.lineTo(rx + rw * 0.5, FIELD.height - 30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#150c24';
+  }
   // Tile seams and cracks on the front face.
   ctx.strokeStyle = 'rgba(107, 77, 143, 0.55)';
   ctx.lineWidth = 2;
