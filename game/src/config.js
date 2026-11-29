@@ -2,6 +2,8 @@
 // The arena is a fixed 1280x720 logical field; the renderer scales it
 // to the window, so no rule here depends on the screen size. Round
 // wins needed is 2 (best of 3), matching the move list promise.
+// Colours are material ramps (dark to light) so fighters and props
+// shade in discrete tones instead of flat fills.
 
 export const FIELD = { width: 1280, height: 720, groundY: 612, wallLeft: 70, wallRight: 1210 };
 export const STEP = 1 / 60;
@@ -43,6 +45,7 @@ export const FIGHTERS = {
     jumpVel: -15.5,
     gravity: 0.85,
     weight: 0.9,
+    build: 'slim',
     colors: {
       main: '#e8452c',
       trim: '#ffd166',
@@ -51,6 +54,15 @@ export const FIGHTERS = {
       cloth: '#f4e3c1',
       blade: '#f5f7fa',
       accent: '#ffb03a',
+    },
+    ramp: {
+      skin: ['#7c4a2a', '#a66a3e', '#c98a5e', '#e8b083'],
+      clothMain: ['#5e150b', '#a52a16', '#e8452c', '#ff7a52'],
+      clothLight: ['#b89a6a', '#d9bc8a', '#f4e3c1', '#fff3d9'],
+      pants: ['#241a33', '#3a2a52', '#54406e', '#6f5a8f'],
+      metal: ['#5f7285', '#93a9bd', '#cfdde9', '#ffffff'],
+      wood: ['#33200f', '#5a3a1a', '#7d5527', '#a5763d'],
+      hair: ['#140c0c', '#241414', '#382222', '#4d3333'],
     },
   },
   gerbang: {
@@ -64,6 +76,7 @@ export const FIGHTERS = {
     jumpVel: -13.5,
     gravity: 0.9,
     weight: 1.25,
+    build: 'bulky',
     colors: {
       main: '#1f7a8c',
       trim: '#7be0c3',
@@ -73,29 +86,59 @@ export const FIGHTERS = {
       blade: '#d7e6ee',
       accent: '#4fd8e8',
     },
+    ramp: {
+      skin: ['#4a2c18', '#6b4226', '#8a5a3b', '#ad7c52'],
+      clothMain: ['#07242f', '#0d4a5c', '#1f7a8c', '#3ba7bd'],
+      clothLight: ['#8fb3a8', '#b5d3c9', '#dcefe8', '#f4fffa'],
+      pants: ['#14202e', '#22354a', '#344e68', '#4a6a8a'],
+      metal: ['#4d6474', '#7d99ad', '#b3c9d8', '#eef6fb'],
+      wood: ['#241708', '#4a2f18', '#6b4726', '#8f6538'],
+      hair: ['#0c0c10', '#1c1c24', '#2e2e3a', '#42424f'],
+    },
   },
 };
 
 export const STAGE_COLORS = {
-  skyTop: '#2b1b4d',
-  skyMid: '#8c2f5b',
-  skyLow: '#e8683a',
+  skyTop: '#241243',
+  skyMid: '#7c2753',
+  skyLow: '#e05c2e',
   sun: '#ffd166',
-  mountainFar: '#4a2b5e',
-  mountainNear: '#33204a',
+  sunCore: '#fff3c4',
+  mountainFar: '#45265c',
+  mountainFarLight: '#5d3578',
+  mountainNear: '#2c1a44',
+  mountainNearLight: '#3f2860',
+  terrace: '#1d1230',
+  terraceEdge: '#4a3566',
+  fence: '#120a20',
+  gateStone: ['#241539', '#3a2560', '#543d7d', '#71569e'],
+  gateWood: ['#2a1a10', '#4a2f1c', '#6b472c', '#8a5f3d'],
+  treeDark: '#170d28',
+  treeMid: '#241539',
   ground: '#241a33',
-  groundLine: '#4a3566',
-  crowd: '#160f24',
+  groundTop: '#3d2b57',
+  groundLine: '#8a6bb5',
+  groundFront: '#170f26',
+  emblem: '#ffd166',
+  crowd: '#120a20',
+  crowdLight: '#2c1c44',
   lantern: '#ffb03a',
-  panel: 'rgba(12, 8, 24, 0.86)',
-  panelEdge: '#6b4d8f',
+  lanternCore: '#ffe9a8',
+  panel: 'rgba(12, 8, 24, 0.90)',
+  panelEdge: '#8a6bb5',
+  panelInner: 'rgba(38, 24, 64, 0.95)',
   text: '#fff6e8',
-  muted: '#c9b8e0',
+  muted: '#d8c8f0',
   hpFull: '#ffd23e',
+  hpFullDark: '#c78f14',
   hpChip: '#ffffff',
   hpLow: '#ff4d4d',
+  hpBack: '#2a1420',
   meter: '#4fd8e8',
+  meterDark: '#1c7d94',
   meterFull: '#ffe66d',
+  meterBack: '#0f2530',
+  outline: '#140a20',
 };
 
 export const FONT = '"Arial Black", Arial, Helvetica, sans-serif';

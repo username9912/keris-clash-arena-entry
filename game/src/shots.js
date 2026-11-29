@@ -59,12 +59,12 @@ export function stageShot(game, name, seed) {
     game.screen = 'select';
     game.round = 1;
     game.timer = ROUND.seconds;
-    place(a, 520, ROUND.maxHp, 0, 0);
-    place(b, 760, ROUND.maxHp, 0, 0);
+    place(a, 555, ROUND.maxHp, 0, 0);
+    place(b, 725, ROUND.maxHp, 0, 0);
     a.facing = 1;
     b.facing = -1;
-    a.showName = true;
-    b.showName = true;
+    a.showName = false;
+    b.showName = false;
   } else if (name === 'play') {
     game.screen = 'fight';
     game.round = 2;
