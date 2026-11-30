@@ -128,8 +128,8 @@ function currentPose(f) {
 function solveRig(f, p) {
   const bulky = f.def.build === 'short';
   const seg = bulky
-    ? { thigh: 48, shin: 44, upperArm: 58, foreArm: 50, torso: 96, headR: 44, chestHalf: 62, waistHalf: 48 }
-    : { thigh: 80, shin: 76, upperArm: 66, foreArm: 58, torso: 140, headR: 34, chestHalf: 36, waistHalf: 26 };
+    ? { thigh: 52, shin: 48, upperArm: 58, foreArm: 50, torso: 100, headR: 40, chestHalf: 58, waistHalf: 44 }
+    : { thigh: 88, shin: 84, upperArm: 68, foreArm: 60, torso: 152, headR: 30, chestHalf: 32, waistHalf: 22 };
   const pelvis = { x: p.pelvis[0] * 1.55, y: -p.pelvis[1] * 1.55 };
   const leanDir = { x: Math.sin(p.lean), y: -Math.cos(p.lean) };
   const chest = { x: pelvis.x + leanDir.x * seg.torso, y: pelvis.y + leanDir.y * seg.torso };
@@ -437,7 +437,7 @@ export function createRenderer(canvas) {
     ctx.font = `bold 15px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
     ctx.fillText(`ROUND ${game.round}`, tcx, ty + 27);
-    ctx.font = `bold 62px ${FONT}`;
+    ctx.font = `bold 68px ${FONT}`;
     ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
     ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, ty + 86);
     ctx.textAlign = 'left';
@@ -456,7 +456,7 @@ export function createRenderer(canvas) {
   function healthBar(f, x, y, w, flip, frame) {
     const frac = Math.max(0, f.hp / ROUND.maxHp);
     const chip = Math.max(0, f.chipHp / ROUND.maxHp);
-    const barH = 32;
+    const barH = 28;
     const skew = 16;
     const port = 96;
     const barX = flip ? x : x + port + 8;

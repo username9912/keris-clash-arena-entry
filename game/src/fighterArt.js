@@ -164,7 +164,7 @@ function drawWizard(ctx, f, rig) {
   const t = f.animT;
   const sway = Math.sin(t * 0.07) * 4;
   const hemY = -4;
-  const robeW = 64;
+  const robeW = 56;
   const main = ramp.clothMain;
   const skin = ramp.skin;
   const hair = ramp.hair;

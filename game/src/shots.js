@@ -37,8 +37,8 @@ export function stageShot(game, name, seed) {
     game.screen = 'fight';
     game.round = 3;
     game.timer = 37;
-    place(a, 425, 640, 100, 1);
-    place(b, 815, 430, 48, 1);
+    place(a, 390, 640, 100, 1);
+    place(b, 855, 430, 48, 1);
     a.facing = 1;
     b.facing = -1;
     startAttack(a, 'ult');

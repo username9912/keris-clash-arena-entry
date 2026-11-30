@@ -254,6 +254,22 @@ export function drawStage(ctx, stage, frame, camX = LOW_W / 2) {
   vgR.addColorStop(1, 'rgba(18, 8, 31, 0)');
   ctx.fillStyle = vgR;
   ctx.fillRect(LOW_W - 70, LOW_H - 44, 70, 44);
+
+  // V14: foreground silhouette pillars framing the arena (grounded
+  // on the terrace line) + soft moonlight ray from upper left.
+  ctx.fillStyle = 'rgba(240, 236, 210, 0.05)';
+  ctx.beginPath();
+  ctx.moveTo(120, 40); ctx.lineTo(230, 40); ctx.lineTo(430, GY); ctx.lineTo(300, GY);
+  ctx.closePath(); ctx.fill();
+  for (const px of [10, LOW_W - 26]) {
+    ctx.fillStyle = '#170c2c';
+    ctx.fillRect(px, 96, 16, GY - 96);
+    ctx.fillStyle = '#241445';
+    ctx.fillRect(px + 3, 96, 4, GY - 96);
+    ctx.fillStyle = '#170c2c';
+    ctx.fillRect(px - 3, 88, 22, 10);
+    ctx.fillRect(px - 3, GY - 6, 22, 8);
+  }
 }
 
 function ridge(ctx, dark, light, points) {
