@@ -1,16 +1,22 @@
-// All drawing: two rigged code-drawn fighters, HUD, banners,
-// sparks, damage numbers and menu panels. Fighters are posed
-// skeletons: every move is three key poses (anticipation, strike,
-// recovery) blended by the move frame data, drawn as thick shaded
-// limbs with real elbows and knees, layered outfits and cel tones.
-// The keris fighter is slim in red and gold with a wavy blade; the
-// gate fighter is bulky in teal armour with a long spear.
+// All drawing, pixel pipeline edition. The world (stage,
+// fighters, projectiles, sparks) is drawn as true pixels into a
+// 320x180 buffer with integer coordinates and discrete palette
+// tones, then upscaled x4 nearest to 1280x720. Fighters are
+// posed skeletons (three key poses per move blended by frame
+// data) rendered as ~48px pixel sprites with sel-out outline,
+// cel shading and layered outfits: slim red-gold keris fighter
+// with a wavy blade, bulky teal gate fighter with a long spear.
+// HUD, text and banners draw at full resolution after the
+// upscale (chunky hard-edged panels) so they stay readable when
+// the cover is shrunk.
 import { FIELD, FONT, FONT_UI, ROUND, STAGE_COLORS } from './config.js';
 import { STATE } from './fighters.js';
 import { MOVESETS, moveTotalFrames } from './moves.js';
 import { drawStage } from './stage.js';
+import { LOW_GROUND, LOW_H, LOW_W, makePixel } from './pixel.js';
 
 const TAU = Math.PI * 2;
+const OUT = STAGE_COLORS.outline;
 
 function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 function easeOut(v) { return 1 - (1 - v) * (1 - v); }
@@ -34,8 +40,7 @@ function blendPose(a, b, t) {
   );
 }
 
-// Key poses. Pelvis y is height above the ground line (negative up
-// in canvas terms is handled later; here height is positive up).
+// Key poses in logical pixels (converted to low-res when drawn).
 const POSES = {
   idle: pose([0, 96], 0.16, [0.85, -1.25], [0.45, -1.05], [0.28, -0.38], [-0.32, -0.3], 0.05),
   walkA: pose([0, 94], 0.2, [0.7, -1.15], [0.6, -0.95], [0.55, -0.25], [-0.5, -0.55], 0.05),
@@ -45,10 +50,8 @@ const POSES = {
   block: pose([-4, 92], 0.08, [1.15, -1.9], [0.9, -1.7], [0.3, -0.45], [-0.35, -0.35], 0.08),
   hurt: pose([-12, 94], -0.38, [1.5, -0.4], [-0.9, -0.5], [0.2, -0.3], [-0.5, -0.4], -0.35),
   win: pose([0, 100], -0.06, [3.0, -0.25], [0.5, -1.0], [0.25, -0.3], [-0.3, -0.3], -0.1),
-  // Strike family: windup pulls back, active lunges, recovery settles.
   strikeWind: pose([-6, 94], -0.12, [-0.7, -0.9], [0.8, -1.2], [0.2, -0.4], [-0.45, -0.45], -0.05),
   strikeHit: pose([14, 92], 0.42, [1.62, -0.08], [0.15, -1.3], [0.45, -0.5], [-0.65, -0.25], 0.12),
-  strikeRec: pose([6, 94], 0.26, [1.1, -0.7], [0.4, -1.15], [0.35, -0.4], [-0.45, -0.35], 0.08),
   heavyWind: pose([-12, 92], -0.3, [-1.3, -0.7], [0.9, -1.25], [0.15, -0.45], [-0.55, -0.5], -0.1),
   heavyHit: pose([20, 90], 0.55, [1.7, -0.05], [-0.2, -1.2], [0.55, -0.55], [-0.8, -0.2], 0.15),
   kickWind: pose([-4, 94], 0.05, [0.7, -1.2], [0.4, -1.0], [0.9, -1.7], [-0.3, -0.35], 0.05),
@@ -87,7 +90,6 @@ function currentPose(f) {
   if (f.state === STATE.ATTACK && f.attack) {
     const m = f.attack;
     const [wind, hit] = movePosePair(m);
-    const total = moveTotalFrames(m);
     if (f.stateT < m.startup) {
       const base = m.id === 'sweep' ? POSES.crouch : m.id === 'jumpAtk' ? POSES.jump : POSES.idle;
       return blendPose(base, wind, easeIn(clamp01(f.stateT / Math.max(1, m.startup))));
@@ -106,7 +108,6 @@ function currentPose(f) {
     const s = (Math.sin(t * 0.32) + 1) / 2;
     return blendPose(POSES.walkA, POSES.walkB, s);
   }
-  // Idle breathing: pelvis bob and a small guard sway.
   const bob = Math.sin(t * 0.09) * 2.2;
   const p = blendPose(POSES.idle, POSES.idle, 0);
   p.pelvis = [0, POSES.idle.pelvis[1] + bob];
@@ -114,8 +115,9 @@ function currentPose(f) {
   return p;
 }
 
-// Forward kinematics: pose angles to joint positions in local
-// space (x toward facing, y down, ground at y=0).
+// Forward kinematics in logical space, then snapped to low-res
+// integer joints for pixel drawing. Local space: x toward
+// facing, y down, ground at y=0, up is negative.
 function solveRig(f, p) {
   const bulky = f.def.build === 'bulky';
   const seg = bulky
@@ -148,8 +150,6 @@ function solveRig(f, p) {
   const armB = arm(-1, p.armB);
   const legF = leg(1, p.legF);
   const legB = leg(-1, p.legB);
-  // Snap the lowest foot to the ground when grounded so crouches
-  // and kicks never float.
   if (f.y <= 0) {
     const lowest = Math.max(legF.ank.y, legB.ank.y);
     const dy = -lowest;
@@ -160,7 +160,13 @@ function solveRig(f, p) {
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
-  const OUT = STAGE_COLORS.outline;
+  const buffer = document.createElement('canvas');
+  buffer.width = LOW_W;
+  buffer.height = LOW_H;
+  const bctx = buffer.getContext('2d');
+  const P = makePixel(bctx);
+  const portraitCache = new Map();
+  let namePlates = [];
 
   function resize() {
     const scale = Math.min(window.innerWidth / FIELD.width, window.innerHeight / FIELD.height);
@@ -170,24 +176,35 @@ export function createRenderer(canvas) {
   window.addEventListener('resize', resize);
   resize();
 
-  function beginFrame(shakeX, shakeY) {
-    const scale = Math.min(canvas.width / FIELD.width, canvas.height / FIELD.height);
-    const ox = (canvas.width - FIELD.width * scale) / 2;
-    const oy = (canvas.height - FIELD.height * scale) / 2;
-    ctx.setTransform(scale, 0, 0, scale, ox + shakeX * scale, oy + shakeY * scale);
-  }
-
   function draw(game) {
-    const trauma = game.shake;
-    const shX = trauma > 0 ? (Math.random() * 2 - 1) * trauma * trauma * 26 : 0;
-    const shY = trauma > 0 ? (Math.random() * 2 - 1) * trauma * trauma * 18 : 0;
-    beginFrame(game.shotMode ? 0 : shX, game.shotMode ? 0 : shY);
-    drawStage(ctx, game.stage, game.frame);
+    // World pass into the pixel buffer.
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+    bctx.clearRect(0, 0, LOW_W, LOW_H);
+    namePlates = [];
+    drawStage(bctx, game.stage, game.frame);
     drawProjectiles(game);
     drawFighter(game.fighters[1]);
     drawFighter(game.fighters[0]);
     drawSparks(game);
+
+    // Present: integer upscale, shake snapped to low-res pixels.
+    const trauma = game.shotMode ? 0 : game.shake;
+    const shPx = trauma > 0 ? Math.round(trauma * trauma * 6) : 0;
+    const shX = shPx ? Math.round((Math.random() * 2 - 1) * shPx) : 0;
+    const shY = shPx ? Math.round((Math.random() * 2 - 1) * shPx * 0.7) : 0;
+    const scale = Math.min(canvas.width / FIELD.width, canvas.height / FIELD.height);
+    const ox = (canvas.width - FIELD.width * scale) / 2;
+    const oy = (canvas.height - FIELD.height * scale) / 2;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#160f24';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(buffer, ox + shX * 4 * scale, oy + shY * 4 * scale, FIELD.width * scale, FIELD.height * scale);
+
+    // Overlay pass at logical resolution.
+    ctx.setTransform(scale, 0, 0, scale, ox + shX * 4 * scale, oy + shY * 4 * scale);
     drawDamageNumbers(game);
+    for (const plate of namePlates) drawNamePlate(plate);
     drawHud(game);
     if (game.screen === 'menu') drawMenu(game);
     if (game.screen === 'select') drawSelect(game);
@@ -200,95 +217,57 @@ export function createRenderer(canvas) {
     }
   }
 
-  // ---------- shape helpers ----------
+  // ---------- pixel fighter ----------
 
-  function poly(points, fill, stroke = true) {
-    ctx.beginPath();
-    ctx.moveTo(points[0][0], points[0][1]);
-    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (stroke) {
-      ctx.strokeStyle = OUT;
-      ctx.lineWidth = 2.4;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-    }
+  // Logical joint -> low-res world point for fighter f.
+  function W(f, j) {
+    return {
+      x: Math.round(f.x / 4) + f.facing * Math.round(j.x / 4),
+      y: LOW_GROUND - Math.round(f.y / 4) + Math.round(j.y / 4),
+    };
   }
 
-  // Thick muscle capsule between two joints: dark outline pass,
-  // base tone, shadow tone on the lower half, narrow highlight.
-  function capsule(a, b, w, ramp, tone = 2) {
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = OUT;
-    ctx.lineWidth = w * 2 + 4.5;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    ctx.strokeStyle = ramp[tone];
-    ctx.lineWidth = w * 2;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  function limb(a, b, w, ramp, tone) {
+    P.thickLine(a.x, a.y, b.x, b.y, w + 1, OUT);
+    P.thickLine(a.x, a.y, b.x, b.y, w, ramp[tone]);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * w * 0.45;
-    const ny = (dx / len) * w * 0.45;
-    ctx.strokeStyle = ramp[Math.max(0, tone - 1)];
-    ctx.lineWidth = w * 0.9;
-    ctx.beginPath(); ctx.moveTo(a.x - nx, a.y - ny); ctx.lineTo(b.x - nx, b.y - ny); ctx.stroke();
-    ctx.strokeStyle = ramp[Math.min(3, tone + 1)];
-    ctx.lineWidth = w * 0.55;
-    ctx.beginPath(); ctx.moveTo(a.x + nx, a.y + ny); ctx.lineTo(b.x + nx, b.y + ny); ctx.stroke();
+    const nx = Math.round((-dy / len) * w);
+    const ny = Math.round((dx / len) * w);
+    P.line(a.x - nx, a.y - ny, b.x - nx, b.y - ny, ramp[Math.max(0, tone - 1)]);
+    P.line(a.x + nx, a.y + ny, b.x + nx, b.y + ny, ramp[Math.min(3, tone + 1)]);
   }
 
   function fist(p, ramp, big = false) {
-    const r = big ? 8.5 : 7.5;
-    ctx.fillStyle = OUT;
-    ctx.beginPath(); ctx.arc(p.x, p.y, r + 2, 0, TAU); ctx.fill();
-    ctx.fillStyle = ramp[2];
-    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
-    ctx.fillStyle = ramp[3];
-    ctx.beginPath(); ctx.arc(p.x - 2, p.y - 2.5, r * 0.42, 0, TAU); ctx.fill();
+    const r = big ? 2 : 1;
+    P.disc(p.x, p.y, r + 1, OUT);
+    P.disc(p.x, p.y, r, ramp[2]);
+    P.px(p.x - 1, p.y - 1, ramp[3]);
   }
 
-  function shoe(p, ramp) {
-    poly([
-      [p.x - 9, p.y - 8], [p.x + 13, p.y - 7], [p.x + 18, p.y - 1],
-      [p.x + 17, p.y + 1], [p.x - 10, p.y + 1],
+  function shoe(p, ramp, dir) {
+    P.poly([
+      [p.x - 2 * dir, p.y - 2], [p.x + 4 * dir, p.y - 2],
+      [p.x + 5 * dir, p.y], [p.x - 2 * dir, p.y],
     ], ramp[1]);
-    ctx.fillStyle = ramp[3];
-    ctx.fillRect(p.x - 9, p.y - 3, 26, 3);
+    P.line(p.x - 2 * dir, p.y - 1, p.x + 4 * dir, p.y - 1, ramp[3]);
   }
-
-  // ---------- fighter ----------
 
   function drawFighter(f) {
     const ramp = f.def.ramp;
     const c = f.def.colors;
-    const groundY = FIELD.groundY;
-    const baseY = groundY - f.y;
     const dir = f.facing;
     const ko = f.state === STATE.KO || (f.state === STATE.KNOCKDOWN && f.hp <= 0);
     const down = f.state === STATE.KNOCKDOWN;
+    const lx = Math.round(f.x / 4);
+    const feetY = LOW_GROUND - Math.round(f.y / 4);
 
     const shadowScale = Math.max(0.35, 1 - f.y / 260);
-    ctx.fillStyle = 'rgba(8, 4, 16, 0.5)';
-    ctx.beginPath();
-    ctx.ellipse(f.x, groundY + 9, f.def.width * (ko || down ? 1.7 : 0.95) * shadowScale, 10 * shadowScale, 0, 0, TAU);
-    ctx.fill();
+    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 4 * (ko || down ? 1.9 : 1.05) * shadowScale), Math.max(1, Math.round(2.5 * shadowScale)), '#0d0616');
+    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 4 * (ko || down ? 1.3 : 0.7) * shadowScale), 1, '#1d1230');
 
-    ctx.save();
-    ctx.translate(f.x, baseY);
-    const squashY = f.squash > 0 ? 1 - f.squash * 0.014 : 1;
-    ctx.scale(dir * 1.14, squashY * 1.14);
     const flashWhite = f.flash > 0;
-
-    if (ko || down) {
-      drawDownBody(f, ramp, c, flashWhite);
-      ctx.restore();
-      drawNamePlate(f, groundY);
-      return;
-    }
-
     const lift = (r) => [r[3], r[3], r[3], r[3]];
     const skin = flashWhite ? lift(ramp.skin) : ramp.skin;
     const main = flashWhite ? lift(ramp.clothMain) : ramp.clothMain;
@@ -296,403 +275,301 @@ export function createRenderer(canvas) {
     const pants = flashWhite ? lift(ramp.pants) : ramp.pants;
     const metal = flashWhite ? lift(ramp.metal) : ramp.metal;
 
+    if (ko || down) {
+      drawDownBody(f, ramp, c, skin, main, pants, metal, flashWhite);
+      if (f.showName) namePlates.push(f);
+      return;
+    }
+
     const rig = solveRig(f, currentPose(f));
     const { seg, pelvis, chest, neck, head, perp, armF, armB, legF, legB } = rig;
     const t = f.animT;
-    const sway = Math.sin(t * 0.07) * 3;
+    const sway = Math.round(Math.sin(t * 0.07) * 1);
+    const squash = f.squash > 0 ? 1 : 0;
+    const w = (j) => {
+      const p = W(f, j);
+      if (squash) p.y += 1;
+      return p;
+    };
+    const pw = Math.round((seg.waistHalf + 4) / 4);
+    const cw = Math.round((seg.chestHalf + 5) / 4);
 
-    // Back arm: sleeve then skin forearm.
-    capsule(armB.sh, armB.el, 8.5, main, 1);
-    capsule(armB.el, armB.wr, 6.5, skin, 2);
-    fist(armB.wr, skin);
+    // Back arm and leg (darker tones).
+    limb(w(armB.sh), w(armB.el), 1, main, 1);
+    limb(w(armB.el), w(armB.wr), 1, skin, 1);
+    fist(w(armB.wr), skin);
+    limb(w(legB.hip), w(legB.knee), 1, pants, 1);
+    limb(w(legB.knee), w(legB.ank), 1, pants, 1);
+    shoe(w(legB.ank), ramp.wood, dir);
 
-    // Back leg.
-    capsule(legB.hip, legB.knee, 9.5, pants, 1);
-    capsule(legB.knee, legB.ank, 7, pants, 1);
-    shoe(legB.ank, ramp.wood);
-
-    // Torso: curved tapered shape pelvis to chest.
-    const pw = seg.waistHalf + 4;
-    const cw = seg.chestHalf + 5;
+    // Torso: base, lit front half, shadow back edge, outline.
+    const pelvisW = w(pelvis);
+    const chestW = w(chest);
     const torsoPts = [
-      [pelvis.x - perp.x * pw, pelvis.y - perp.y * pw + 6],
-      [chest.x - perp.x * cw, chest.y - perp.y * cw],
-      [chest.x + perp.x * cw, chest.y + perp.y * cw],
-      [pelvis.x + perp.x * pw, pelvis.y + perp.y * pw + 6],
+      [pelvisW.x - dir * pw, pelvisW.y + 1],
+      [chestW.x - dir * cw, chestW.y],
+      [chestW.x + dir * cw, chestW.y],
+      [pelvisW.x + dir * pw, pelvisW.y + 1],
     ];
-    poly(torsoPts, main[2]);
-    // Lit front half.
-    poly([
-      [chest.x, chest.y], torsoPts[2], torsoPts[3], [pelvis.x, pelvis.y + 6],
-    ], main[3], false);
-    // Shadow back edge.
-    poly([
-      torsoPts[0], torsoPts[1],
-      [chest.x - perp.x * (cw - 7), chest.y - perp.y * (cw - 7)],
-      [pelvis.x - perp.x * (pw - 6), pelvis.y - perp.y * (pw - 6) + 6],
-    ], main[1], false);
+    P.poly(torsoPts, main[2]);
+    P.poly([[chestW.x, chestW.y], torsoPts[2], torsoPts[3], [pelvisW.x, pelvisW.y + 1]], main[3]);
+    P.poly([torsoPts[0], torsoPts[1], [chestW.x - dir * (cw - 2), chestW.y], [pelvisW.x - dir * (pw - 1), pelvisW.y + 1]], main[1]);
+    P.polyOutline(torsoPts, OUT);
+    // Rim light on the sun side (front edge).
+    P.line(chestW.x + dir * cw, chestW.y, pelvisW.x + dir * pw, pelvisW.y + 1, main[3]);
 
     if (rig.bulky) {
-      // Segmented armour: pauldron, three chest bands, tassets.
-      ctx.fillStyle = OUT;
-      ctx.beginPath(); ctx.arc(armF.sh.x, armF.sh.y, 13, 0, TAU); ctx.fill();
-      ctx.fillStyle = metal[2];
-      ctx.beginPath(); ctx.arc(armF.sh.x, armF.sh.y, 11, 0, TAU); ctx.fill();
-      ctx.fillStyle = metal[3];
-      ctx.beginPath(); ctx.arc(armF.sh.x - 3, armF.sh.y - 4, 5, 0, TAU); ctx.fill();
+      // Pauldron, three armour bands, tassets.
+      const shF = w(armF.sh);
+      P.disc(shF.x, shF.y, 4, OUT);
+      P.disc(shF.x, shF.y, 3, metal[2]);
+      P.px(shF.x - 1, shF.y - 1, metal[3]);
       for (let i = 0; i < 3; i++) {
         const k = 0.18 + i * 0.26;
-        const cx = lerp(chest.x, pelvis.x, k);
-        const cy = lerp(chest.y, pelvis.y, k);
-        const wHalf = lerp(cw, pw, k) - 3;
-        poly([
-          [cx - perp.x * wHalf, cy - perp.y * wHalf],
-          [cx + perp.x * wHalf, cy + perp.y * wHalf],
-          [cx + perp.x * wHalf + rig.leanDir.x * -9, cy + perp.y * wHalf + rig.leanDir.y * -9],
-          [cx - perp.x * wHalf + rig.leanDir.x * -9, cy - perp.y * wHalf + rig.leanDir.y * -9],
-        ], metal[i === 1 ? 2 : 1]);
-        ctx.fillStyle = c.trim;
-        ctx.fillRect(cx - wHalf + 2, cy + 2, wHalf * 2 - 4, 2.5);
+        const cx = Math.round(lerp(chestW.x, pelvisW.x, k));
+        const cy = Math.round(lerp(chestW.y, pelvisW.y, k));
+        const wHalf = Math.round(lerp(cw, pw, k)) - 1;
+        P.poly([[cx - wHalf, cy], [cx + wHalf, cy], [cx + wHalf, cy + 2], [cx - wHalf, cy + 2]], metal[i === 1 ? 2 : 1]);
+        P.line(cx - wHalf + 1, cy + 1, cx + wHalf - 1, cy + 1, i === 1 ? c.trim : metal[0]);
       }
-      // Waist tassets.
       for (const sgn of [-1, 0, 1]) {
-        poly([
-          [pelvis.x + sgn * 11 - 7, pelvis.y + 4], [pelvis.x + sgn * 11 + 7, pelvis.y + 4],
-          [pelvis.x + sgn * 11 + 5 + sway * 0.3, pelvis.y + 22], [pelvis.x + sgn * 11 - 5 + sway * 0.3, pelvis.y + 22],
+        P.poly([
+          [pelvisW.x + sgn * 3 - 2, pelvisW.y + 1], [pelvisW.x + sgn * 3 + 2, pelvisW.y + 1],
+          [pelvisW.x + sgn * 3 + 1 + sway, pelvisW.y + 6], [pelvisW.x + sgn * 3 - 1 + sway, pelvisW.y + 6],
         ], metal[1]);
       }
     } else {
-      // Open vest edges, diagonal sash, sarong skirt with folds.
-      poly([
-        [chest.x - perp.x * cw, chest.y - perp.y * cw],
-        [chest.x + perp.x * 2, chest.y + perp.y * 2],
-        [pelvis.x + perp.x * 2, pelvis.y + perp.y * 2],
-        [pelvis.x - perp.x * pw, pelvis.y - perp.y * pw + 6],
-      ], main[1], false);
-      poly([
-        [chest.x - perp.x * (cw - 2), chest.y - perp.y * (cw - 2) + 8],
-        [chest.x + perp.x * (cw - 2), chest.y + perp.y * (cw - 2) - 6],
-        [chest.x + perp.x * (cw - 2), chest.y + perp.y * (cw - 2) + 6],
-        [chest.x - perp.x * (cw - 2), chest.y - perp.y * (cw - 2) + 20],
-      ], light[2], false);
-      // Sarong skirt: flared cloth with fold lines, hem sways.
-      const hemY = pelvis.y + 34;
-      poly([
-        [pelvis.x - pw - 3, pelvis.y + 2], [pelvis.x + pw + 3, pelvis.y + 2],
-        [pelvis.x + pw + 8 + sway, hemY], [pelvis.x - pw - 8 + sway, hemY],
+      // Vest shadow, diagonal sash, sarong skirt with folds.
+      P.poly([torsoPts[0], torsoPts[1], [chestW.x, chestW.y], [pelvisW.x, pelvisW.y + 1]], main[1]);
+      P.thickLine(chestW.x - dir * cw, chestW.y + 2, chestW.x + dir * cw, chestW.y + 5, 1, light[2]);
+      const hemY = pelvisW.y + 9;
+      P.poly([
+        [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
+        [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
       ], light[2]);
-      ctx.strokeStyle = light[0];
-      ctx.lineWidth = 2;
-      for (const fx of [-0.55, -0.15, 0.25, 0.6]) {
-        ctx.beginPath();
-        ctx.moveTo(pelvis.x + fx * pw * 2, pelvis.y + 6);
-        ctx.lineTo(pelvis.x + fx * pw * 2 + sway * 0.8, hemY - 3);
-        ctx.stroke();
-      }
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(pelvis.x - pw - 3, pelvis.y - 3, (pw + 3) * 2, 6);
+      P.polyOutline([
+        [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
+        [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
+      ], OUT);
+      for (const fx of [-2, 0, 2]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 1, light[0]);
+      P.rect(pelvisW.x - pw - 1, pelvisW.y - 1, (pw + 1) * 2, 2, c.trim);
     }
-    // Belt with buckle.
-    ctx.fillStyle = ramp.wood[1];
-    ctx.fillRect(pelvis.x - pw, pelvis.y - 2, pw * 2, 8);
-    ctx.fillStyle = c.trim;
-    ctx.fillRect(pelvis.x - 6, pelvis.y - 1, 12, 6);
+    // Belt and buckle.
+    P.rect(pelvisW.x - pw, pelvisW.y - 1, pw * 2, 2, ramp.wood[1]);
+    P.rect(pelvisW.x - 1, pelvisW.y - 1, 3, 2, c.trim);
     // Neck.
-    capsule(chest, neck, 6, skin, 1);
+    limb(chestW, w(neck), 1, skin, 1);
 
     // Front leg.
-    capsule(legF.hip, legF.knee, 10, pants, 2);
-    capsule(legF.knee, legF.ank, 7.5, pants, 2);
-    shoe(legF.ank, ramp.wood);
+    limb(w(legF.hip), w(legF.knee), 2, pants, 2);
+    limb(w(legF.knee), w(legF.ank), 1, pants, 2);
+    shoe(w(legF.ank), ramp.wood, dir);
     const move = f.state === STATE.ATTACK ? f.attack : null;
     const active = move && f.stateT >= move.startup && f.stateT < move.startup + move.active;
     if (move && move.id === 'kick' && active) {
-      ctx.strokeStyle = 'rgba(255, 246, 220, 0.7)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(legF.hip.x, legF.hip.y, 84, -0.6, 0.3);
-      ctx.stroke();
+      const hipW = w(legF.hip);
+      for (let a = -0.6; a <= 0.3; a += 0.12) {
+        P.px(hipW.x + dir * Math.round(Math.cos(a) * 21), hipW.y + Math.round(Math.sin(a) * 21), '#fff6dc');
+      }
     }
 
     // Head.
-    drawHead(f, head, skin, ramp, c, sway);
+    drawHead(f, w(head), skin, ramp, c, sway);
 
-    // Front arm + weapon.
-    capsule(armF.sh, armF.el, 9, main, 2);
-    capsule(armF.el, armF.wr, 6.5, skin, 2);
+    // Front arm, block shield, weapon, fist.
+    limb(w(armF.sh), w(armF.el), 1, main, 2);
+    limb(w(armF.el), w(armF.wr), 1, skin, 2);
     if (f.blocking || f.state === STATE.BLOCKSTUN) {
-      ctx.fillStyle = 'rgba(79, 216, 232, 0.30)';
-      ctx.strokeStyle = 'rgba(180, 245, 255, 0.95)';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.ellipse(chest.x + 42, chest.y + 26, 15, 56, 0, 0, TAU);
-      ctx.fill();
-      ctx.stroke();
+      P.ellipseOutline(chestW.x + dir * 11, chestW.y + 7, 4, 14, '#b4f5ff');
+      P.ellipse(chestW.x + dir * 11, chestW.y + 7, 3, 12, '#2a7d94');
+      P.ellipseOutline(chestW.x + dir * 11, chestW.y + 7, 3, 12, '#4fd8e8');
     }
-    drawWeapon(f, ramp, c, armF.wr, armF.a2, active, sway);
-    fist(armF.wr, skin, true);
+    drawWeapon(f, ramp, c, w(armF.wr), armF.a2, active, sway);
+    fist(w(armF.wr), skin, true);
 
-    ctx.restore();
-    drawNamePlate(f, groundY);
+    if (f.showName) namePlates.push(f);
   }
 
   function drawHead(f, head, skin, ramp, c, sway) {
-    const { x, y, r } = head;
-    ctx.fillStyle = OUT;
-    ctx.beginPath(); ctx.arc(x, y, r + 2, 0, TAU); ctx.fill();
-    ctx.fillStyle = skin[2];
-    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-    ctx.fillStyle = skin[1];
-    ctx.beginPath(); ctx.arc(x - r * 0.45, y + r * 0.35, r * 0.55, 0.4, 2.4); ctx.fill();
-    ctx.fillStyle = skin[3];
-    ctx.beginPath(); ctx.ellipse(x + r * 0.3, y - r * 0.35, r * 0.42, r * 0.3, -0.4, 0, TAU); ctx.fill();
-    ctx.fillStyle = skin[1];
-    ctx.beginPath(); ctx.arc(x - r * 0.55, y + 1, 4, 0, TAU); ctx.fill();
+    const { x, y } = head;
+    const r = 4;
+    const dir = f.facing;
+    P.disc(x, y, r + 1, OUT);
+    P.disc(x, y, r, skin[2]);
+    P.disc(x - dir * 2, y + 2, 2, skin[1]);
+    P.px(x + dir * 1, y - 2, skin[3]);
+    P.px(x + dir * 2, y - 1, skin[3]);
     const hurt = f.state === STATE.HITSTUN;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.ellipse(x + r * 0.42, y - 1, 4.6, hurt ? 2 : 3.4, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#160f20';
-    ctx.beginPath(); ctx.arc(x + r * 0.55, y - 1, 2.1, 0, TAU); ctx.fill();
-    ctx.strokeStyle = '#160f20';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(x + r * 0.18, y - r * 0.42 + (hurt ? 3 : 0));
-    ctx.lineTo(x + r * 0.72, y - r * 0.5 + (hurt ? -2 : 1));
-    ctx.stroke();
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (hurt) {
-      ctx.moveTo(x + r * 0.3, y + r * 0.55);
-      ctx.lineTo(x + r * 0.62, y + r * 0.48);
-    } else {
-      ctx.moveTo(x + r * 0.32, y + r * 0.52);
-      ctx.quadraticCurveTo(x + r * 0.5, y + r * 0.6, x + r * 0.66, y + r * 0.5);
-    }
-    ctx.stroke();
+    // Eye, brow, mouth: single pixels read at this size.
+    P.px(x + dir * 2, y, '#ffffff');
+    P.px(x + dir * 3, y, '#160f20');
+    P.line(x + dir * 1, y - 2 + (hurt ? 1 : 0), x + dir * 3, y - 2, '#160f20');
+    if (hurt) P.line(x + dir * 2, y + 3, x + dir * 3, y + 2, '#160f20');
+    else { P.px(x + dir * 2, y + 3, '#160f20'); P.px(x + dir * 3, y + 2, '#160f20'); }
     if (f.id === 'keris') {
-      ctx.fillStyle = ramp.clothMain[2];
-      ctx.beginPath();
-      ctx.arc(x, y - r * 0.28, r + 1.5, Math.PI * 1.02, Math.PI * 1.98);
-      ctx.lineTo(x + r, y - r * 0.3);
-      ctx.lineTo(x - r, y - r * 0.3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = OUT;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(x - r - 1, y - r * 0.34, r * 2 + 2, 4);
-      ctx.fillStyle = ramp.clothMain[3];
-      ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 1.02, 6, 0, TAU); ctx.fill();
-      ctx.strokeStyle = OUT; ctx.stroke();
-      // Udeng tail with lag sway.
-      poly([
-        [x - r - 2, y - r * 0.3], [x - r - 11 + sway, y + r * 0.5],
-        [x - r - 3 + sway * 1.4, y + r * 1.05], [x - r + 4, y + r * 0.1],
+      // Udeng head wrap: cap, gold band, knot, swaying tail.
+      P.poly([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], ramp.clothMain[2]);
+      P.polyOutline([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], OUT);
+      P.rect(x - r, y - 2, r * 2 + 1, 1, c.trim);
+      P.disc(x - 1, y - r - 1, 2, ramp.clothMain[3]);
+      P.poly([
+        [x - dir * (r + 1), y - 1], [x - dir * (r + 3) + sway, y + 3],
+        [x - dir * (r + 1) + sway, y + 6], [x - dir * r, y + 1],
       ], ramp.clothMain[2]);
-      ctx.fillStyle = ramp.hair[1];
-      ctx.beginPath(); ctx.arc(x - r * 0.55, y - r * 0.1, r * 0.4, Math.PI * 0.7, Math.PI * 1.5); ctx.fill();
+      P.rect(x - dir * r, y, 2, 2, ramp.hair[1]);
     } else {
-      ctx.fillStyle = ramp.metal[2];
-      ctx.beginPath();
-      ctx.arc(x, y - r * 0.12, r + 2.5, Math.PI * 0.95, Math.PI * 2.05);
-      ctx.lineTo(x + r + 2, y - r * 0.05);
-      ctx.lineTo(x - r - 2, y - r * 0.05);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = OUT;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      ctx.fillStyle = ramp.metal[3];
-      ctx.beginPath(); ctx.ellipse(x + r * 0.25, y - r * 0.72, r * 0.5, r * 0.24, -0.35, 0, TAU); ctx.fill();
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(x - r - 4, y - r * 0.12, r * 2 + 8, 5);
-      poly([
-        [x - 3, y - r * 1.4], [x + 3, y - r * 1.4],
-        [x + 5, y - r * 0.95], [x - 5, y - r * 0.95],
-      ], c.main);
-      ctx.fillStyle = ramp.metal[1];
-      ctx.fillRect(x - r - 1, y, 6, r * 0.85);
-      ctx.fillRect(x + r - 5, y, 6, r * 0.85);
+      // Helmet: dome, shine, trim band, crest, cheek guards.
+      P.disc(x, y - 1, r + 1, ramp.metal[2]);
+      P.rect(x - r - 1, y, (r + 1) * 2, r, skin[2]);
+      P.disc(x, y, r, skin[2]);
+      P.disc(x - dir * 2, y + 2, 2, skin[1]);
+      P.px(x + dir * 2, y, '#ffffff');
+      P.px(x + dir * 3, y, '#160f20');
+      P.px(x + dir * 1, y - 3, ramp.metal[3]);
+      P.px(x + dir * 2, y - 2, ramp.metal[3]);
+      P.rect(x - r - 1, y - 1, (r + 1) * 2, 1, c.trim);
+      P.poly([[x - 1, y - r - 3], [x + 1, y - r - 3], [x + 1, y - r], [x - 1, y - r]], c.main);
+      P.rect(x - r - 1, y, 2, 4, ramp.metal[1]);
+      P.rect(x + r - 1, y, 2, 4, ramp.metal[1]);
     }
   }
 
-  function drawDownBody(f, ramp, c, flashWhite) {
-    const skin = flashWhite ? ['#ffffff', '#ffffff', '#ffffff', '#ffffff'] : ramp.skin;
-    const main = flashWhite ? skin : ramp.clothMain;
-    const pants = flashWhite ? skin : ramp.pants;
-    const seg = (x1, y1, x2, y2, w, r, tone) => capsule({ x: x1, y: y1 }, { x: x2, y: y2 }, w, r, tone);
-    seg(-30, -16, -66, -12, 9, pants, 1);
-    seg(-66, -12, -96, -8, 6.5, pants, 2);
-    shoe({ x: -100, y: -4 }, ramp.wood);
-    seg(-26, -22, -58, -24, 9, pants, 2);
-    seg(-58, -24, -88, -18, 6.5, pants, 2);
-    shoe({ x: -92, y: -14 }, ramp.wood);
-    poly([[-38, -30], [34, -32], [40, -8], [-34, -6]], main[2]);
-    poly([[-38, -30], [34, -32], [36, -24], [-36, -22]], main[3], false);
+  function drawDownBody(f, ramp, c, skin, main, pants, metal, flashWhite) {
+    const dir = f.facing;
+    const lx = Math.round(f.x / 4);
+    const gy = LOW_GROUND;
+    const seg = (x1, y1, x2, y2, wdt, r, tone) => limb({ x: lx + dir * x1, y: gy + y1 }, { x: lx + dir * x2, y: gy + y2 }, wdt, r, tone);
+    seg(-8, -4, -17, -3, 2, pants, 1);
+    seg(-17, -3, -25, -2, 1, pants, 2);
+    shoe({ x: lx - dir * 26, y: gy - 1 }, ramp.wood, -dir);
+    seg(-7, -6, -15, -6, 2, pants, 2);
+    seg(-15, -6, -23, -5, 1, pants, 2);
+    shoe({ x: lx - dir * 24, y: gy - 4 }, ramp.wood, -dir);
+    P.poly([[lx - dir * 10, gy - 8], [lx + dir * 9, gy - 8], [lx + dir * 10, gy - 2], [lx - dir * 9, gy - 2]], main[2]);
+    P.poly([[lx - dir * 10, gy - 8], [lx + dir * 9, gy - 8], [lx + dir * 9, gy - 6], [lx - dir * 9, gy - 6]], main[3]);
     if (f.id === 'gerbang') {
-      poly([[-16, -30], [26, -31], [28, -12], [-14, -11]], ramp.metal[1]);
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(-15, -24, 42, 3);
+      P.poly([[lx - dir * 4, gy - 8], [lx + dir * 7, gy - 8], [lx + dir * 7, gy - 3], [lx - dir * 4, gy - 3]], metal[1]);
+      P.line(lx - dir * 4, gy - 6, lx + dir * 7, gy - 6, c.trim);
     } else {
-      poly([[-20, -30], [18, -31], [20, -20], [-18, -19]], ramp.clothLight[2], false);
+      P.poly([[lx - dir * 5, gy - 8], [lx + dir * 5, gy - 8], [lx + dir * 5, gy - 5], [lx - dir * 5, gy - 5]], ramp.clothLight[2]);
     }
-    ctx.fillStyle = ramp.wood[1];
-    ctx.fillRect(-36, -18, 14, 12);
-    seg(22, -26, 48, -14, 8, main, 1);
-    seg(48, -14, 66, -20, 5.5, skin, 2);
-    fist({ x: 68, y: -21 }, skin);
-    ctx.fillStyle = OUT;
-    ctx.beginPath(); ctx.arc(56, -18, 16, 0, TAU); ctx.fill();
-    ctx.fillStyle = skin[2];
-    ctx.beginPath(); ctx.arc(56, -18, 14, 0, TAU); ctx.fill();
-    ctx.strokeStyle = '#160f20';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(58, -20); ctx.lineTo(66, -16);
-    ctx.moveTo(66, -20); ctx.lineTo(58, -16);
-    ctx.stroke();
+    seg(6, -7, 12, -4, 1, main, 1);
+    seg(12, -4, 17, -5, 1, skin, 2);
+    fist({ x: lx + dir * 18, y: gy - 5 }, skin);
+    const hx = lx + dir * 15;
+    const hy = gy - 5;
+    P.disc(hx, hy, 5, OUT);
+    P.disc(hx, hy, 4, skin[2]);
+    P.line(hx + 1, hy - 1, hx + 3, hy + 1, '#160f20');
+    P.line(hx + 3, hy - 1, hx + 1, hy + 1, '#160f20');
     if (f.id === 'keris') {
-      ctx.fillStyle = main[2];
-      ctx.fillRect(43, -31, 27, 7);
+      P.rect(hx - 4, hy - 4, 9, 2, main[2]);
     } else {
-      ctx.fillStyle = ramp.metal[2];
-      ctx.beginPath(); ctx.arc(56, -21, 15, Math.PI, TAU); ctx.fill();
-      ctx.strokeStyle = OUT; ctx.stroke();
+      P.disc(hx, hy - 1, 4, metal[2]);
+      P.rect(hx - 4, hy - 1, 9, 2, skin[2]);
     }
-    drawWeapon(f, ramp, c, { x: 68, y: -21 }, Math.PI / 2, false, 0, true);
+    drawWeapon(f, ramp, c, { x: lx + dir * 18, y: gy - 5 }, Math.PI / 2, false, 0, true);
+    void flashWhite;
   }
 
-  // Weapon angle follows the forearm direction so strikes read as
-  // extensions of the arm; down bodies drop it flat.
   function drawWeapon(f, ramp, c, handPos, foreAngle, active, sway, dropped = false) {
-    ctx.save();
-    ctx.translate(handPos.x, handPos.y);
+    const dir = f.facing;
     if (f.id === 'keris') {
       let angle = dropped ? 0.1 : foreAngle - Math.PI / 2 + 0.15;
       if (!dropped && f.state === STATE.WIN) angle = -1.35;
       else if (!dropped && !active) angle = Math.max(-0.55, Math.min(0.75, angle));
-      ctx.rotate(angle);
+      const dx = Math.cos(angle) * dir;
+      const dy = Math.sin(angle);
+      const pxn = -dy;
+      const pyn = dx * dir;
+      const at = (t, off) => ({
+        x: Math.round(handPos.x + dx * t + pxn * off),
+        y: Math.round(handPos.y + dy * t + pyn * off),
+      });
       if (active) {
-        ctx.strokeStyle = 'rgba(255, 246, 220, 0.75)';
-        ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.arc(30, 0, 54, -0.7, 0.5); ctx.stroke();
+        for (let a = -0.7; a <= 0.5; a += 0.15) {
+          P.px(handPos.x + dir * Math.round(Math.cos(a) * 14), handPos.y + Math.round(Math.sin(a) * 14), '#fff6dc');
+        }
       }
-      ctx.fillStyle = ramp.wood[1];
-      ctx.fillRect(-12, -3.5, 18, 7);
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(5, -4.5, 5, 9);
-      ctx.fillStyle = ramp.metal[3];
-      ctx.beginPath();
-      ctx.moveTo(10, -4);
-      ctx.quadraticCurveTo(26, -10, 40, -4);
-      ctx.quadraticCurveTo(54, 2, 74, -1);
-      ctx.quadraticCurveTo(56, 5, 42, 3);
-      ctx.quadraticCurveTo(26, 7, 10, 3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = ramp.metal[0];
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.quadraticCurveTo(30, -3, 46, 0);
-      ctx.quadraticCurveTo(58, 2, 72, -1);
-      ctx.stroke();
+      // Carved handle, gold guard, wavy blade, centre ridge, glint.
+      const h0 = at(-3, 0); const h1 = at(1, 0);
+      P.thickLine(h0.x, h0.y, h1.x, h1.y, 1, ramp.wood[1]);
+      const g = at(2, 0);
+      P.rect(g.x - 1, g.y - 1, 2, 3, c.trim);
+      const blade = [];
+      for (let t = 3; t <= 19; t += 2) blade.push(at(t, Math.sin(t * 0.9) * 1.2 - 1));
+      for (let t = 19; t >= 3; t -= 2) blade.push(at(t, Math.sin(t * 0.9) * 1.2 + 1));
+      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
+      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
+      for (let t = 4; t <= 18; t += 2) {
+        const p = at(t, Math.sin(t * 0.9) * 1.2);
+        P.px(p.x, p.y, ramp.metal[1]);
+      }
+      if (active) { const tip = at(19, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); }
     } else {
       let angle = dropped ? 0.05 : foreAngle - Math.PI / 2 + 0.1;
       if (!dropped && f.state === STATE.WIN) angle = -1.15;
       else if (!dropped && !active) angle = 0.42;
       else if (!dropped) angle = Math.max(-0.35, Math.min(0.55, angle));
-      ctx.rotate(angle);
+      const dx = Math.cos(angle) * dir;
+      const dy = Math.sin(angle);
+      const at = (t, off = 0) => ({
+        x: Math.round(handPos.x + dx * t - dy * off),
+        y: Math.round(handPos.y + dy * t + dx * dir * off),
+      });
       if (active) {
-        ctx.strokeStyle = 'rgba(180, 245, 255, 0.7)';
-        ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(60, -6); ctx.lineTo(155, -6); ctx.stroke();
+        const s0 = at(16, -2); const s1 = at(40, -2);
+        P.line(s0.x, s0.y, s1.x, s1.y, '#b4f5ff');
       }
-      ctx.fillStyle = ramp.wood[1];
-      ctx.fillRect(-88, -3, 200, 6);
-      ctx.fillStyle = ramp.wood[3];
-      ctx.fillRect(-88, -3, 200, 2);
-      ctx.fillStyle = ramp.metal[1];
-      ctx.fillRect(-90, -4, 8, 8);
-      ctx.fillStyle = ramp.metal[3];
-      ctx.beginPath();
-      ctx.moveTo(110, -9);
-      ctx.quadraticCurveTo(142, -3, 164, 0);
-      ctx.quadraticCurveTo(142, 3, 110, 9);
-      ctx.quadraticCurveTo(120, 0, 110, -9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = ramp.metal[0];
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(114, 0); ctx.lineTo(160, 0); ctx.stroke();
-      ctx.fillStyle = c.trim;
-      ctx.fillRect(102, -5, 9, 10);
-      poly([[102, 4], [88 + sway, 22], [106, 17]], c.main);
+      const butt = at(-22, 0); const tipBase = at(28, 0);
+      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 1, ramp.wood[1]);
+      P.line(butt.x, butt.y - 1, tipBase.x, tipBase.y - 1, ramp.wood[3]);
+      const cap = at(-23, 0);
+      P.rect(cap.x - 1, cap.y - 1, 2, 3, ramp.metal[1]);
+      const collar = at(27, 0);
+      P.rect(collar.x - 1, collar.y - 1, 2, 3, c.trim);
+      // Leaf blade with centre ridge.
+      const blade = [at(28, -2), at(36, -1), at(42, 0), at(36, 1), at(28, 2), at(31, 0)];
+      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
+      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
+      const r0 = at(29, 0); const r1 = at(41, 0);
+      P.line(r0.x, r0.y, r1.x, r1.y, ramp.metal[1]);
+      if (active) { const tip = at(42, 0); P.px(tip.x, tip.y, '#ffffff'); }
+      // Tassel under the collar.
+      const t0 = at(26, 1);
+      P.poly([[t0.x, t0.y], [t0.x - dir * 3 + sway, t0.y + 5], [t0.x + dir * 1, t0.y + 4]], c.main);
     }
-    ctx.restore();
-  }
-
-  function drawNamePlate(f, groundY) {
-    if (!f.showName) return;
-    ctx.font = `bold 17px ${FONT_UI}`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = STAGE_COLORS.text;
-    ctx.strokeStyle = 'rgba(10,6,20,0.9)';
-    ctx.lineWidth = 4;
-    ctx.strokeText(f.def.name, f.x, groundY + 46);
-    ctx.fillText(f.def.name, f.x, groundY + 46);
-    ctx.textAlign = 'left';
   }
 
   function drawProjectiles(game) {
     for (const p of game.projectiles) {
       const color = p.owner === 0 ? '#ffb03a' : '#4fd8e8';
       const core = p.owner === 0 ? '#ffe9a8' : '#dffbff';
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 24;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, p.size * 1.8, p.size * 0.85, 0, 0, TAU);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = core;
-      ctx.beginPath();
-      ctx.ellipse(2, -1, p.size * 0.9, p.size * 0.45, 0, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 246, 220, 0.8)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(-p.size * 1.1, 0, p.size * 0.7, p.size * 0.4, 0, 0, TAU);
-      ctx.stroke();
-      ctx.restore();
+      const dark = p.owner === 0 ? '#8a4a12' : '#1c7d94';
+      const x = Math.round(p.x / 4);
+      const y = Math.round(p.y / 4);
+      const r = Math.max(2, Math.round(p.size / 4));
+      const dir = p.vx >= 0 ? 1 : -1;
+      // Trail squares behind the orb.
+      P.rect(x - dir * (r + 3), y - 1, 2, 2, dark);
+      P.rect(x - dir * (r + 6), y, 1, 1, dark);
+      P.ditherDisc(x, y, r + 3, dark, 0.33);
+      P.ellipse(x, y, r + 1, r, color);
+      P.ellipse(x + dir, y, Math.max(1, r - 1), Math.max(1, r - 1), core);
+      P.px(x + dir * 2, y - 1, '#ffffff');
     }
   }
 
   function drawSparks(game) {
     for (const s of game.sparks) {
-      ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
-      ctx.fillStyle = s.color;
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(s.x * 0.05);
-      ctx.fillRect(-4, -2, 8, 4);
-      ctx.restore();
+      const x = Math.round(s.x / 4);
+      const y = Math.round(s.y / 4);
+      if (s.life > s.maxLife * 0.35) P.rect(x, y, 2, 1, s.color);
+      else P.px(x, y, s.color);
     }
-    ctx.globalAlpha = 1;
     for (const r of game.rings) {
-      ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.ellipse(r.x, r.y, r.radius, r.radius * 0.72, 0, 0, TAU);
-      ctx.stroke();
+      P.ellipseOutline(Math.round(r.x / 4), Math.round(r.y / 4), Math.max(1, Math.round(r.radius / 4)), Math.max(1, Math.round(r.radius * 0.72 / 4)), r.color);
     }
-    ctx.globalAlpha = 1;
   }
 
   function drawDamageNumbers(game) {
@@ -711,45 +588,88 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'left';
   }
 
-  // ---------- HUD ----------
-
-  function panel(x, y, w, h, r = 12) {
-    ctx.fillStyle = STAGE_COLORS.panel;
-    ctx.strokeStyle = STAGE_COLORS.panelEdge;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 246, 232, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(x + 4, y + 4, w - 8, h - 8, Math.max(4, r - 4));
-    ctx.stroke();
+  function drawNamePlate(f) {
+    ctx.font = `bold 17px ${FONT_UI}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = STAGE_COLORS.text;
+    ctx.strokeStyle = 'rgba(10,6,20,0.9)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(f.def.name, f.x, FIELD.groundY + 46);
+    ctx.fillText(f.def.name, f.x, FIELD.groundY + 46);
+    ctx.textAlign = 'left';
   }
 
-  function portrait(f, x, y, size, flip) {
-    const ramp = f.def.ramp;
-    const c = f.def.colors;
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, 10);
-    ctx.clip();
-    const bg = ctx.createLinearGradient(x, y, x, y + size);
-    bg.addColorStop(0, c.dark);
-    bg.addColorStop(1, STAGE_COLORS.panelInner);
-    ctx.fillStyle = bg;
-    ctx.fillRect(x, y, size, size);
-    ctx.translate(x + size / 2, y + size * 0.66);
-    ctx.scale(flip ? -1 : 1, 1);
-    poly([[-size * 0.44, size * 0.42], [-size * 0.3, size * 0.06], [size * 0.3, size * 0.06], [size * 0.44, size * 0.42]], ramp.clothMain[2], false);
-    drawHead(f, { x: 2, y: -size * 0.2, r: size * 0.31 }, ramp.skin, ramp, c, 0);
-    ctx.restore();
-    ctx.strokeStyle = c.trim;
+  // ---------- HUD (full-res, chunky hard edges) ----------
+
+  function panel(x, y, w, h) {
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    ctx.fillRect(x + 6, y + 6, w, h);
+    ctx.fillStyle = STAGE_COLORS.panel;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = STAGE_COLORS.panelEdge;
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, 10);
-    ctx.stroke();
+    ctx.strokeRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(255, 246, 232, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 5, y + 5, w - 10, h - 10);
+    // Stepped gold corners.
+    ctx.fillStyle = '#ffd166';
+    for (const [cx, cy] of [[x, y], [x + w - 14, y], [x, y + h - 14], [x + w - 14, y + h - 14]]) {
+      ctx.fillRect(cx, cy, 14, 4);
+      ctx.fillRect(cx, cy, 4, 14);
+    }
+  }
+
+  // Pixel portrait: head drawn on an 18x18 grid, blitted nearest.
+  function portrait(f, x, y, size, flip) {
+    const key = f.id;
+    if (!portraitCache.has(key)) {
+      const off = document.createElement('canvas');
+      off.width = 18;
+      off.height = 18;
+      const octx = off.getContext('2d');
+      const OP = makePixel(octx);
+      const ramp = f.def.ramp;
+      const c = f.def.colors;
+      octx.fillStyle = c.dark;
+      octx.fillRect(0, 0, 18, 18);
+      OP.poly([[1, 18], [3, 12], [15, 12], [17, 18]], ramp.clothMain[2]);
+      OP.disc(9, 8, 5, OUT);
+      OP.disc(9, 8, 4, ramp.skin[2]);
+      OP.disc(7, 10, 2, ramp.skin[1]);
+      OP.px(11, 8, '#ffffff');
+      OP.px(12, 8, '#160f20');
+      OP.line(10, 6, 13, 6, '#160f20');
+      OP.px(11, 11, '#160f20');
+      if (f.id === 'keris') {
+        OP.poly([[4, 7], [4, 3], [14, 3], [14, 7]], ramp.clothMain[2]);
+        OP.rect(4, 6, 11, 1, c.trim);
+        OP.disc(8, 2, 2, ramp.clothMain[3]);
+      } else {
+        OP.disc(9, 7, 5, ramp.metal[2]);
+        OP.rect(4, 8, 11, 5, ramp.skin[2]);
+        OP.px(11, 8, '#ffffff');
+        OP.px(12, 8, '#160f20');
+        OP.rect(4, 7, 11, 1, c.trim);
+        OP.rect(8, 0, 2, 3, c.main);
+        OP.rect(3, 8, 2, 4, ramp.metal[1]);
+        OP.rect(13, 8, 2, 4, ramp.metal[1]);
+      }
+      portraitCache.set(key, off);
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (flip) {
+      ctx.translate(x + size, y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(portraitCache.get(key), 0, 0, size, size);
+    } else {
+      ctx.drawImage(portraitCache.get(key), x, y, size, size);
+    }
+    ctx.restore();
+    ctx.strokeStyle = f.def.colors.trim;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x, y, size, size);
   }
 
   function drawHud(game) {
@@ -759,7 +679,6 @@ export function createRenderer(canvas) {
     meterBar(a, 24, 126, 364, false, game.frame);
     meterBar(b, FIELD.width - 24 - 364, 126, 364, true, game.frame);
 
-    // Timer octagon: number is the largest text on screen.
     const tw = 144;
     const tx = FIELD.width / 2 - tw / 2;
     const ty = 12;
@@ -768,13 +687,20 @@ export function createRenderer(canvas) {
       [tx + tw, ty + 72], [tx + tw - 18, ty + 94], [tx + 18, ty + 94],
       [tx, ty + 72], [tx, ty + 20],
     ];
-    poly(oct, 'rgba(12, 8, 24, 0.95)');
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 3;
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(oct[0][0] + 5, oct[0][1] + 5);
+    for (let i = 1; i < oct.length; i++) ctx.lineTo(oct[i][0] + 5, oct[i][1] + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(12, 8, 24, 0.95)';
     ctx.beginPath();
     ctx.moveTo(oct[0][0], oct[0][1]);
     for (let i = 1; i < oct.length; i++) ctx.lineTo(oct[i][0], oct[i][1]);
     ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.font = `bold 62px ${FONT}`;
@@ -808,12 +734,20 @@ export function createRenderer(canvas) {
     const framePts = flip
       ? [[barX, y], [barX + barW, y], [barX + barW - skew, y + barH], [barX - skew, y + barH]]
       : [[barX + skew, y], [barX + barW, y], [barX + barW - skew, y + barH], [barX, y + barH]];
-    poly(framePts, STAGE_COLORS.hpBack);
+    const trace = (pts) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    trace(framePts.map(([px, py]) => [px + 4, py + 4]));
+    ctx.fill();
+    ctx.fillStyle = STAGE_COLORS.hpBack;
+    trace(framePts);
+    ctx.fill();
     ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(framePts[0][0], framePts[0][1]);
-    for (let i = 1; i < framePts.length; i++) ctx.lineTo(framePts[i][0], framePts[i][1]);
-    ctx.closePath();
+    trace(framePts);
     ctx.clip();
     const chipW = barW * chip;
     ctx.fillStyle = STAGE_COLORS.hpChip;
@@ -821,33 +755,27 @@ export function createRenderer(canvas) {
     const hpW = barW * frac;
     const low = frac < 0.25;
     const pulse = low ? 0.72 + 0.28 * Math.sin(frame * 0.3) : 1;
-    const grad = ctx.createLinearGradient(0, y, 0, y + barH);
-    if (low) {
-      grad.addColorStop(0, '#ff7b6b');
-      grad.addColorStop(0.5, STAGE_COLORS.hpLow);
-      grad.addColorStop(1, '#a81f1f');
-    } else {
-      grad.addColorStop(0, '#ffe66d');
-      grad.addColorStop(0.5, STAGE_COLORS.hpFull);
-      grad.addColorStop(1, STAGE_COLORS.hpFullDark);
-    }
+    // Stepped tones instead of a smooth gradient: three hard bands.
     ctx.globalAlpha = pulse;
-    ctx.fillStyle = grad;
-    ctx.fillRect(flip ? barX + barW - hpW : barX, y, hpW, barH);
+    const bands = low ? ['#ff7b6b', STAGE_COLORS.hpLow, '#a81f1f'] : ['#ffe66d', STAGE_COLORS.hpFull, STAGE_COLORS.hpFullDark];
+    const fillX = flip ? barX + barW - hpW : barX;
+    ctx.fillStyle = bands[1];
+    ctx.fillRect(fillX, y, hpW, barH);
+    ctx.fillStyle = bands[0];
+    ctx.fillRect(fillX, y, hpW, 10);
+    ctx.fillStyle = bands[2];
+    ctx.fillRect(fillX, y + barH - 9, hpW, 9);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(255,255,255,0.38)';
-    ctx.fillRect(flip ? barX + barW - hpW : barX, y + 3, hpW, 6);
-    ctx.fillStyle = 'rgba(20, 10, 32, 0.55)';
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillRect(fillX, y + 3, hpW, 4);
+    ctx.fillStyle = 'rgba(20, 10, 32, 0.6)';
     for (let i = 1; i < 10; i++) {
-      ctx.fillRect(barX + (barW * i) / 10 - 1, y + 3, 2, barH - 6);
+      ctx.fillRect(barX + (barW * i) / 10 - 1, y + 2, 3, barH - 4);
     }
     ctx.restore();
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(framePts[0][0], framePts[0][1]);
-    for (let i = 1; i < framePts.length; i++) ctx.lineTo(framePts[i][0], framePts[i][1]);
-    ctx.closePath();
+    trace(framePts);
     ctx.stroke();
     ctx.font = `bold 22px ${FONT}`;
     ctx.fillStyle = STAGE_COLORS.text;
@@ -885,7 +813,10 @@ export function createRenderer(canvas) {
     const frac = Math.max(0, Math.min(1, f.meter / ROUND.maxMeter));
     const barH = 18;
     const ready = f.meter >= ROUND.specialCost;
-    poly([[x - 3, y - 3], [x + w + 3, y - 3], [x + w + 3, y + barH + 3], [x - 3, y + barH + 3]], STAGE_COLORS.meterBack);
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    ctx.fillRect(x - 1, y - 1, w + 6, barH + 6);
+    ctx.fillStyle = STAGE_COLORS.meterBack;
+    ctx.fillRect(x - 3, y - 3, w + 6, barH + 6);
     const seg = 4;
     const segW = w / seg;
     for (let i = 0; i < seg; i++) {
@@ -893,18 +824,19 @@ export function createRenderer(canvas) {
       ctx.fillRect(x + i * segW + 2, y + 2, segW - 4, barH - 4);
     }
     const mw = w * frac;
+    const fillX = flip ? x + w - mw : x;
     ctx.save();
     if (ready) {
       ctx.shadowColor = STAGE_COLORS.meterFull;
       ctx.shadowBlur = 10 + 5 * Math.sin(frame * 0.2);
     }
     ctx.fillStyle = ready ? STAGE_COLORS.meterFull : STAGE_COLORS.meter;
-    ctx.fillRect(flip ? x + w - mw : x, y, mw, barH);
+    ctx.fillRect(fillX, y, mw, barH);
     ctx.restore();
     ctx.fillStyle = ready ? '#c9a514' : STAGE_COLORS.meterDark;
-    ctx.fillRect(flip ? x + w - mw : x, y + barH - 5, mw, 5);
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.fillRect(flip ? x + w - mw : x, y + 2, mw, 4);
+    ctx.fillRect(fillX, y + barH - 5, mw, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.fillRect(fillX, y + 2, mw, 3);
     for (let i = 1; i < seg; i++) {
       ctx.fillStyle = STAGE_COLORS.meterBack;
       ctx.fillRect(x + i * segW - 1.5, y, 3, barH);
