@@ -2,8 +2,10 @@
 // The arena is a fixed 1280x720 logical field; the renderer scales it
 // to the window, so no rule here depends on the screen size. Round
 // wins needed is 2 (best of 3), matching the move list promise.
-// Colours are material ramps (dark to light) so fighters and props
-// shade in discrete tones instead of flat fills.
+// Colours are 6-tone cel ramps (deep/core, shadow, base, light,
+// highlight, specular) with hue-shifted shadows leaning cool violet
+// and highlights leaning warm, the 2.5D toon look from the V7
+// research: quantized bands, hard terminator, step specular.
 
 export const FIELD = { width: 1280, height: 720, groundY: 612, wallLeft: 70, wallRight: 1210 };
 export const STEP = 1 / 60;
@@ -56,13 +58,13 @@ export const FIGHTERS = {
       accent: '#ffb03a',
     },
     ramp: {
-      skin: ['#7c4a2a', '#a66a3e', '#c98a5e', '#e8b083'],
-      clothMain: ['#5e150b', '#a52a16', '#e8452c', '#ff7a52'],
-      clothLight: ['#b89a6a', '#d9bc8a', '#f4e3c1', '#fff3d9'],
-      pants: ['#241a33', '#3a2a52', '#54406e', '#6f5a8f'],
-      metal: ['#5f7285', '#93a9bd', '#cfdde9', '#ffffff'],
-      wood: ['#33200f', '#5a3a1a', '#7d5527', '#a5763d'],
-      hair: ['#140c0c', '#241414', '#382222', '#4d3333'],
+      skin: ['#4a2418', '#7c4a2a', '#a66a3e', '#c98a5e', '#e8b083', '#ffd9a8'],
+      clothMain: ['#3d0a06', '#5e150b', '#a52a16', '#e8452c', '#ff7a52', '#ffb08a'],
+      clothLight: ['#6b5322', '#b89a6a', '#d9bc8a', '#f4e3c1', '#fff3d9', '#ffffff'],
+      pants: ['#120a1e', '#241a33', '#3a2a52', '#54406e', '#6f5a8f', '#9a86bd'],
+      metal: ['#2e3d4a', '#5f7285', '#93a9bd', '#cfdde9', '#ffffff', '#ffffff'],
+      wood: ['#1a0f06', '#33200f', '#5a3a1a', '#7d5527', '#a5763d', '#d9a05a'],
+      hair: ['#0a0505', '#140c0c', '#241414', '#382222', '#4d3333', '#6b4a4a'],
     },
   },
   gerbang: {
@@ -87,13 +89,13 @@ export const FIGHTERS = {
       accent: '#4fd8e8',
     },
     ramp: {
-      skin: ['#4a2c18', '#6b4226', '#8a5a3b', '#ad7c52'],
-      clothMain: ['#07242f', '#0d4a5c', '#1f7a8c', '#3ba7bd'],
-      clothLight: ['#8fb3a8', '#b5d3c9', '#dcefe8', '#f4fffa'],
-      pants: ['#14202e', '#22354a', '#344e68', '#4a6a8a'],
-      metal: ['#4d6474', '#7d99ad', '#b3c9d8', '#eef6fb'],
-      wood: ['#241708', '#4a2f18', '#6b4726', '#8f6538'],
-      hair: ['#0c0c10', '#1c1c24', '#2e2e3a', '#42424f'],
+      skin: ['#2a1608', '#4a2c18', '#6b4226', '#8a5a3b', '#ad7c52', '#e0aa7a'],
+      clothMain: ['#04141c', '#07242f', '#0d4a5c', '#1f7a8c', '#3ba7bd', '#7be0c3'],
+      clothLight: ['#4a6b60', '#8fb3a8', '#b5d3c9', '#dcefe8', '#f4fffa', '#ffffff'],
+      pants: ['#0a121c', '#14202e', '#22354a', '#344e68', '#4a6a8a', '#7a9aba'],
+      metal: ['#24333f', '#4d6474', '#7d99ad', '#b3c9d8', '#eef6fb', '#ffffff'],
+      wood: ['#120a04', '#241708', '#4a2f18', '#6b4726', '#8f6538', '#c98a4a'],
+      hair: ['#06060a', '#0c0c10', '#1c1c24', '#2e2e3a', '#42424f', '#5c5c6e'],
     },
   },
 };

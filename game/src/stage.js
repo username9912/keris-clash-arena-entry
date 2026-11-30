@@ -3,9 +3,12 @@
 // every solid object stands on the floor line (LOW_GROUND) or on
 // the crowd terrace whose base meets that line. Gates sit on
 // stone bases, lanterns hang from ropes between grounded poles,
-// trees rise from behind the terrace wall. Nothing floats. The
-// stage stays darker and quieter than the sprites: banded dusk
-// sky, stepped ridges, dithered light pools, pixel crowd.
+// trees rise from behind the terrace wall. Nothing floats. V7
+// adds 2.5D depth: six parallax layers driven by the camera
+// midpoint, atmospheric haze on the far ridges (pre-blended
+// toward the sky hue), a 24-band sky gradient, and dark
+// foreground framing rocks. The stage stays darker and quieter
+// than the sprites.
 import { STAGE_COLORS } from './config.js';
 import { LOW_GROUND, LOW_H, LOW_W, makePixel } from './pixel.js';
 
@@ -43,75 +46,95 @@ export function createStage(seed) {
   return { crowd, tiles, sparks };
 }
 
-const SKY_BANDS = ['#160a30', '#1d0f38', '#2c1750', '#3a1a52', '#4d1f52', '#64244f', '#7c2753', '#9c3346', '#b8433a', '#cf4e30', '#e05c2e', '#f07a3a'];
+const SKY_STOPS = ['#160a30', '#2c1750', '#4d1f52', '#7c2753', '#b8433a', '#e05c2e', '#f07a3a'];
+function hexLerp(a, b, t) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  const mix = pa.map((v, i) => Math.round(v + (pb[i] - v) * t));
+  return `#${mix.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+const SKY_BANDS = Array.from({ length: 24 }, (_, i) => {
+  const t = (i / 23) * (SKY_STOPS.length - 1);
+  const k = Math.min(SKY_STOPS.length - 2, Math.floor(t));
+  return hexLerp(SKY_STOPS[k], SKY_STOPS[k + 1], t - k);
+});
 const SHIRTS = ['#3a2a52', '#5c2e3e', '#274b5c', '#6b4a2a', '#43306b', '#2e5c46'];
 const SKINS = ['#8a5a3b', '#a66a3e', '#c98a5e'];
 
-export function drawStage(ctx, stage, frame) {
+export function drawStage(ctx, stage, frame, camX = LOW_W / 2) {
   const P = makePixel(ctx);
   const C = STAGE_COLORS;
+  // Parallax: far layers lag the camera, near layers follow.
+  const layer = (factor, fn) => {
+    const shift = Math.round((camX - LOW_W / 2) * (1 - factor) * 0.35);
+    ctx.save();
+    ctx.translate(shift, 0);
+    fn();
+    ctx.restore();
+  };
 
-  // Banded dusk sky with dithered seams between bands.
-  const bandH = Math.ceil(GY / SKY_BANDS.length);
-  SKY_BANDS.forEach((tone, i) => {
-    P.rect(0, i * bandH, LOW_W, bandH + 1, tone);
-    if (i > 0) P.ditherRect(0, i * bandH - 2, LOW_W, 3, tone, 0.5);
+  // Sky layer (0.05): 24-band dusk gradient, dithered seams.
+  layer(0.05, () => {
+    const bandH = Math.ceil(GY / SKY_BANDS.length);
+    SKY_BANDS.forEach((tone, i) => {
+      P.rect(-60, i * bandH, LOW_W + 120, bandH + 1, tone);
+      if (i > 0) P.ditherRect(-60, i * bandH - 1, LOW_W + 120, 2, tone, 0.5);
+    });
+    // Pixel clouds: flat clusters drifting slowly.
+    P.rect(80 + Math.floor(Math.sin(frame * 0.004) * 6), 52, 68, 6, '#8c4a5e');
+    P.rect(96, 58, 40, 4, '#8c4a5e');
+    P.rect(300, 36, 88, 6, '#7c3f58');
+    P.rect(320, 42, 48, 4, '#7c3f58');
+    P.rect(496, 64, 60, 6, '#8c4a5e');
+    P.rect(508, 70, 36, 4, '#7c3f58');
+    // Birds: wing marks.
+    for (let i = 0; i < 6; i++) {
+      const bx = 140 + i * 70 + Math.floor(Math.sin(frame * 0.01 + i) * 3);
+      const by = 70 + (i % 3) * 12 + Math.floor(Math.sin(frame * 0.05 + i * 2) * 2);
+      P.px(bx - 3, by, '#1d0f38'); P.px(bx - 2, by - 2, '#1d0f38'); P.px(bx - 1, by - 1, '#1d0f38');
+      P.px(bx, by, '#1d0f38');
+      P.px(bx + 1, by - 1, '#1d0f38'); P.px(bx + 2, by - 2, '#1d0f38'); P.px(bx + 3, by, '#1d0f38');
+    }
+    // Sun disc on the horizon with stepped dithered glow.
+    const sunX = LOW_W / 2;
+    const sunY = GY - 84;
+    P.ditherDisc(sunX, sunY, 66, '#d97a36', 0.33);
+    P.disc(sunX, sunY, 42, C.sun);
+    P.disc(sunX, sunY, 29, C.sunCore);
+    P.disc(sunX - 8, sunY - 8, 10, '#fffbe8');
   });
 
-  // Pixel clouds: flat clusters drifting slowly.
-  P.rect(80 + Math.floor(Math.sin(frame * 0.004) * 6), 52, 68, 6, '#8c4a5e');
-  P.rect(96, 58, 40, 4, '#8c4a5e');
-  P.rect(300, 36, 88, 6, '#7c3f58');
-  P.rect(320, 42, 48, 4, '#7c3f58');
-  P.rect(496, 64, 60, 6, '#8c4a5e');
-  P.rect(508, 70, 36, 4, '#7c3f58');
+  // Far ridge (0.3) with atmospheric haze: tones pre-blended
+  // toward the sky hue, plus a dithered haze wash at its base.
+  layer(0.3, () => {
+    ridge(P, '#5d3a6e', '#7a5290', [
+      [-80, GY - 76], [84, GY - 132], [160, GY - 88], [260, GY - 148],
+      [350, GY - 100], [450, GY - 136], [540, GY - 92], [720, GY - 124],
+    ]);
+    P.ditherRect(-60, GY - 96, LOW_W + 120, 30, '#9c5a6e', 0.33);
+  });
 
-  // Birds: wing marks.
-  for (let i = 0; i < 6; i++) {
-    const bx = 140 + i * 70 + Math.floor(Math.sin(frame * 0.01 + i) * 3);
-    const by = 70 + (i % 3) * 12 + Math.floor(Math.sin(frame * 0.05 + i * 2) * 2);
-    P.px(bx - 3, by, '#1d0f38'); P.px(bx - 2, by - 2, '#1d0f38'); P.px(bx - 1, by - 1, '#1d0f38');
-    P.px(bx, by, '#1d0f38');
-    P.px(bx + 1, by - 1, '#1d0f38'); P.px(bx + 2, by - 2, '#1d0f38'); P.px(bx + 3, by, '#1d0f38');
-  }
+  // Near ridge + pagoda + trees (0.5).
+  layer(0.5, () => {
+    ridge(P, C.mountainNear, C.mountainNearLight, [
+      [-80, GY - 48], [116, GY - 84], [236, GY - 56], [380, GY - 88],
+      [504, GY - 54], [720, GY - 80],
+    ]);
+    pagoda(P, LOW_W / 2, GY - 96);
+    tree(P, 152, 76, 1);
+    tree(P, 492, 88, -1);
+    tree(P, 320, 60, 1);
+  });
 
-  // Sun disc on the horizon with a dithered glow.
-  const sunX = LOW_W / 2;
-  const sunY = GY - 84;
-  P.ditherDisc(sunX, sunY, 62, '#e08a3a', 0.33);
-  P.disc(sunX, sunY, 42, C.sun);
-  P.disc(sunX, sunY, 29, C.sunCore);
-  P.disc(sunX - 8, sunY - 8, 10, '#fffbe8');
+  // Terrace + gates (0.75).
+  layer(0.75, () => {
+    terrace(P, stage, frame);
+    gate(P, 48, frame);
+    gate(P, LOW_W - 112, frame);
+  });
 
-  // Stepped mountain ridges, bases at the floor line.
-  ridge(P, C.mountainFar, C.mountainFarLight, [
-    [0, GY - 76], [84, GY - 132], [160, GY - 88], [260, GY - 148],
-    [350, GY - 100], [450, GY - 136], [540, GY - 92], [640, GY - 124],
-  ]);
-  ridge(P, C.mountainNear, C.mountainNearLight, [
-    [0, GY - 48], [116, GY - 84], [236, GY - 56], [380, GY - 88],
-    [504, GY - 54], [640, GY - 80],
-  ]);
-
-  // Distant pagoda silhouette on the centre ridge.
-  pagoda(P, LOW_W / 2, GY - 96);
-
-  // Trees behind the terrace, trunks planted at the floor.
-  tree(P, 152, 76, 1);
-  tree(P, 492, 88, -1);
-  tree(P, 320, 60, 1);
-
-  // Crowd terrace with pixel people.
-  terrace(P, stage, frame);
-
-  // Stone gates on bases at the floor.
-  gate(P, 48, frame);
-  gate(P, LOW_W - 112, frame);
-
-  // Arena floor.
+  // Arena floor (1.0, world locked) + lantern rig.
   floor(P, stage);
-
-  // Lantern poles, rope, hanging lanterns, floor lanterns.
   lanternRig(P, frame);
 
   // Ember motes drifting up.
@@ -122,13 +145,24 @@ export function drawStage(ctx, stage, frame) {
     if (Math.sin(frame * 0.03 + mote.phase) > -0.4) { P.px(x, y, '#ffb03a'); P.px(x, y + 1, '#e05c2e'); }
   }
 
+  // Foreground (1.12): dark framing rocks at the bottom
+  // corners, drawn over the floor edge like a 2.5D stage lip.
+  layer(1.12, () => {
+    for (const rx of [-20, LOW_W - 40]) {
+      P.poly([[rx, LOW_H], [rx, LOW_H - 22], [rx + 30, LOW_H - 30], [rx + 52, LOW_H - 18], [rx + 60, LOW_H - 24], [rx + 60, LOW_H]], '#0d0616');
+      P.poly([[rx, LOW_H - 22], [rx + 30, LOW_H - 30], [rx + 52, LOW_H - 18], [rx + 30, LOW_H - 22]], '#1d1230');
+      P.px(rx + 18, LOW_H - 24, '#3a2560');
+      P.px(rx + 40, LOW_H - 20, '#3a2560');
+    }
+  });
+
   // Vignette: dithered dark corners, clear of the HUD band.
   P.ditherRect(0, LOW_H - 20, 44, 20, '#12081f', 0.5);
   P.ditherRect(LOW_W - 44, LOW_H - 20, 44, 20, '#12081f', 0.5);
 }
 
 function ridge(P, dark, light, points) {
-  const polyPts = [[0, GY], ...points, [LOW_W, GY]];
+  const polyPts = [[-80, GY], ...points, [LOW_W + 80, GY]];
   P.poly(polyPts, dark);
   for (let i = 0; i + 1 < points.length; i++) {
     P.line(points[i][0], points[i][1], points[i + 1][0], points[i + 1][1], light);

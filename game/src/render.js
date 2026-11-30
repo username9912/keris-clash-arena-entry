@@ -1,14 +1,16 @@
-// All drawing, pixel pipeline edition. The world (stage,
-// fighters, projectiles, sparks) is drawn as true pixels into a
-// 320x180 buffer with integer coordinates and discrete palette
-// tones, then upscaled x4 nearest to 1280x720. Fighters are
-// posed skeletons (three key poses per move blended by frame
-// data) rendered as ~48px pixel sprites with sel-out outline,
-// cel shading and layered outfits: slim red-gold keris fighter
-// with a wavy blade, bulky teal gate fighter with a long spear.
-// HUD, text and banners draw at full resolution after the
-// upscale (chunky hard-edged panels) so they stay readable when
-// the cover is shrunk.
+// All drawing, 2.5D cel edition (V7, from RESEARCH_FIGHTING_25D).
+// The world (stage, fighters, projectiles, sparks) is drawn as
+// true pixels into a 640x360 buffer with integer coordinates,
+// then upscaled x2 nearest to 1280x720. Fighters are posed
+// skeletons (three key poses per move blended by frame data)
+// shaded like 2.5D toon models: 6-tone quantized cel bands with
+// hue-shifted shadows, hard outline (the 2D inverted hull),
+// warm rim light on the edge away from the key, step specular
+// on metal. A dynamic camera zooms and pans with fighter
+// distance; the stage parallaxes in six depth layers with
+// atmospheric haze on the far ones. HUD, text and banners draw
+// at full resolution after the upscale (sleek angled bars,
+// diamond timer) so they stay readable when the cover shrinks.
 import { FIELD, FONT, FONT_UI, ROUND, STAGE_COLORS } from './config.js';
 import { STATE } from './fighters.js';
 import { MOVESETS, moveTotalFrames } from './moves.js';
@@ -167,6 +169,23 @@ export function createRenderer(canvas) {
   const P = makePixel(bctx);
   const portraitCache = new Map();
   let namePlates = [];
+  // Dynamic camera state: logical midpoint + zoom, smoothed.
+  const cam = { x: FIELD.width / 2, zoom: 1 };
+
+  function updateCamera(game) {
+    const [a, b] = game.fighters;
+    const mid = (a.x + b.x) / 2;
+    const dist = Math.abs(a.x - b.x);
+    const targetZoom = Math.max(1, Math.min(1.18, 1.24 - dist / 1600));
+    if (game.shotMode || game.screen !== 'fight') {
+      cam.x = mid;
+      cam.zoom = game.screen === 'fight' ? targetZoom : 1;
+    } else {
+      cam.x += (mid - cam.x) * 0.08;
+      cam.zoom += (targetZoom - cam.zoom) * 0.06;
+    }
+    return cam;
+  }
 
   function resize() {
     const scale = Math.min(window.innerWidth / FIELD.width, window.innerHeight / FIELD.height);
@@ -177,34 +196,45 @@ export function createRenderer(canvas) {
   resize();
 
   function draw(game) {
-    // World pass into the pixel buffer.
+    updateCamera(game);
+    // World pass into the pixel buffer. The stage receives the
+    // camera midpoint in buffer pixels for parallax layering.
     bctx.setTransform(1, 0, 0, 1, 0, 0);
     bctx.clearRect(0, 0, LOW_W, LOW_H);
     namePlates = [];
-    drawStage(bctx, game.stage, game.frame);
+    drawStage(bctx, game.stage, game.frame, Math.round(cam.x / 2));
     drawProjectiles(game);
     drawFighter(game.fighters[1]);
     drawFighter(game.fighters[0]);
     drawSparks(game);
 
-    // Present: integer upscale, shake snapped to low-res pixels.
+    // Present: integer upscale with camera zoom and pan, shake
+    // snapped to low-res pixels. The ground line keeps its
+    // screen height; the logical midpoint centres horizontally.
     const trauma = game.shotMode ? 0 : game.shake;
     const shPx = trauma > 0 ? Math.round(trauma * trauma * 6) : 0;
     const shX = shPx ? Math.round((Math.random() * 2 - 1) * shPx) : 0;
     const shY = shPx ? Math.round((Math.random() * 2 - 1) * shPx * 0.7) : 0;
     const scale = Math.min(canvas.width / FIELD.width, canvas.height / FIELD.height);
-    const ox = (canvas.width - FIELD.width * scale) / 2;
     const oy = (canvas.height - FIELD.height * scale) / 2;
+    const zoom = cam.zoom;
+    const drawW = FIELD.width * scale * zoom;
+    let dx = canvas.width / 2 - cam.x * scale * zoom;
+    dx = Math.min(0, Math.max(canvas.width - drawW, dx));
+    const dy = oy + FIELD.groundY * scale - FIELD.groundY * scale * zoom;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#160f24';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(buffer, ox + shX * 4 * scale, oy + shY * 4 * scale, FIELD.width * scale, FIELD.height * scale);
+    ctx.drawImage(buffer, dx + shX * 4 * scale, dy + shY * 4 * scale, drawW, FIELD.height * scale * zoom);
 
-    // Overlay pass at logical resolution.
-    ctx.setTransform(scale, 0, 0, scale, ox + shX * 4 * scale, oy + shY * 4 * scale);
+    // World overlay (damage numbers, name plates) follows the
+    // camera; HUD and menus stay in screen space, unzoomed.
+    ctx.setTransform(scale * zoom, 0, 0, scale * zoom, dx + shX * 4 * scale, dy + shY * 4 * scale);
     drawDamageNumbers(game);
     for (const plate of namePlates) drawNamePlate(plate);
+    const ox = (canvas.width - FIELD.width * scale) / 2;
+    ctx.setTransform(scale, 0, 0, scale, ox, oy);
     drawHud(game);
     if (game.screen === 'menu') drawMenu(game);
     if (game.screen === 'select') drawSelect(game);
@@ -227,11 +257,14 @@ export function createRenderer(canvas) {
     };
   }
 
-  // Shaped limb segment: tapered quad from joint a (half-width
-  // wA) to joint b (half-width wB), hard outline, base tone,
-  // shadow on the lower side, highlight along the upper edge,
-  // and a joint disc at b so elbows and knees read as joints,
-  // never as sticks.
+  // Shaped limb segment, 2.5D cel style: tapered quad from
+  // joint a (half-width wA) to joint b (half-width wB) with a
+  // hard outline, quantized tones from the 6-tone ramp (base,
+  // shadow half, deep core strip at the shadow edge, light
+  // along the lit edge), a warm rim line on the edge facing
+  // away from the sunset key, and a joint disc at b so elbows
+  // and knees read as joints, never as sticks.
+  const RIM = '#ffb03a';
   function segDraw(a, b, wA, wB, ramp, tone) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -253,11 +286,16 @@ export function createRenderer(canvas) {
       [b.x + nx * wB * s, b.y + ny * wB * s],
       [a.x + nx * wA * s, a.y + ny * wA * s],
     ], ramp[Math.max(0, tone - 1)]);
-    // Highlight along the upper edge.
-    P.line(a.x - nx * wA * s, a.y - ny * wA * s, b.x - nx * wB * s, b.y - ny * wB * s, ramp[Math.min(3, tone + 1)]);
-    // Joint disc at b.
+    // Deep core strip inset from the shadow edge.
+    P.line(a.x + nx * wA * 0.8 * s, a.y + ny * wA * 0.8 * s, b.x + nx * wB * 0.8 * s, b.y + ny * wB * 0.8 * s, ramp[Math.max(0, tone - 2)]);
+    // Lit edge: light tone, then the warm rim just outside it.
+    P.line(a.x - nx * wA * s, a.y - ny * wA * s, b.x - nx * wB * s, b.y - ny * wB * s, ramp[Math.min(4, tone + 1)]);
+    if (tone >= 3) {
+      P.line(a.x - nx * (wA + 0.6) * s, a.y - ny * (wA + 0.6) * s, b.x - nx * (wB + 0.6) * s, b.y - ny * (wB + 0.6) * s, RIM);
+    }
+    // Joint disc at b with a step specular pixel.
     P.disc(b.x, b.y, Math.max(2, Math.round(wB)), ramp[tone]);
-    P.px(b.x - Math.round(nx * wB * 0.5), b.y - Math.round(ny * wB * 0.5), ramp[Math.min(3, tone + 1)]);
+    P.px(b.x - Math.round(nx * wB * 0.5), b.y - Math.round(ny * wB * 0.5), ramp[Math.min(5, tone + 2)]);
   }
 
   // A slice of a segment (cuffs, pant flares, bands): quad from
@@ -281,11 +319,11 @@ export function createRenderer(canvas) {
   function fist(p, ramp, big = false) {
     const r = big ? 4 : 3;
     P.disc(p.x, p.y, r + 1, OUT);
-    P.disc(p.x, p.y, r, ramp[2]);
-    P.disc(p.x - 1, p.y + 1, Math.max(1, r - 2), ramp[1]);
-    P.px(p.x - 1, p.y - 1, ramp[3]);
-    P.px(p.x + 1, p.y - 1, ramp[3]);
-    P.px(p.x, p.y + 1, ramp[0]);
+    P.disc(p.x, p.y, r, ramp[3]);
+    P.disc(p.x - 1, p.y + 1, Math.max(1, r - 2), ramp[2]);
+    P.px(p.x - 1, p.y - 1, ramp[5]);
+    P.px(p.x + 1, p.y - 1, ramp[4]);
+    P.px(p.x, p.y + 1, ramp[1]);
   }
 
   function shoe(p, ramp, dir) {
@@ -294,15 +332,15 @@ export function createRenderer(canvas) {
       [p.x - 5 * dir, p.y - 5], [p.x + 9 * dir, p.y - 5],
       [p.x + 13 * dir, p.y - 2], [p.x + 13 * dir, p.y],
       [p.x - 5 * dir, p.y],
-    ], ramp[1]);
+    ], ramp[2]);
     P.polyOutline([
       [p.x - 5 * dir, p.y - 5], [p.x + 9 * dir, p.y - 5],
       [p.x + 13 * dir, p.y - 2], [p.x + 13 * dir, p.y],
       [p.x - 5 * dir, p.y],
     ], OUT);
-    P.line(p.x - 5 * dir, p.y, p.x + 13 * dir, p.y, ramp[0]);
-    P.line(p.x + 2 * dir, p.y - 5, p.x + 9 * dir, p.y - 5, ramp[3]);
-    P.px(p.x + 11 * dir, p.y - 2, ramp[3]);
+    P.line(p.x - 5 * dir, p.y, p.x + 13 * dir, p.y, ramp[1]);
+    P.line(p.x + 2 * dir, p.y - 5, p.x + 9 * dir, p.y - 5, ramp[4]);
+    P.px(p.x + 11 * dir, p.y - 2, ramp[5]);
   }
 
   function drawFighter(f) {
@@ -315,11 +353,19 @@ export function createRenderer(canvas) {
     const feetY = LOW_GROUND - Math.round(f.y / 2);
 
     const shadowScale = Math.max(0.35, 1 - f.y / 260);
+    // Cast shadow falls toward the camera (sun low behind the
+    // arena): a wide soft ellipse below the feet, then the
+    // contact shadow darkest right at the feet.
+    P.ellipse(lx, LOW_GROUND + 7, Math.round(f.def.width / 2 * (ko || down ? 2.1 : 1.25) * shadowScale), Math.max(1, Math.round(3 * shadowScale)), '#150a24');
     P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 2 * (ko || down ? 1.9 : 1.05) * shadowScale), Math.max(1, Math.round(2.5 * shadowScale)), '#0d0616');
     P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 2 * (ko || down ? 1.3 : 0.7) * shadowScale), 1, '#1d1230');
+    // Sun reflection streak on the semi-polished floor.
+    if (!ko && !down) {
+      P.ditherRect(lx - Math.round(f.def.width / 4), LOW_GROUND + 4, Math.round(f.def.width / 2), 9, f.def.ramp.clothMain[1], 0.33);
+    }
 
     const flashWhite = f.flash > 0;
-    const lift = (r) => [r[3], r[3], r[3], r[3]];
+    const lift = (r) => [r[5], r[5], r[5], r[5], r[5], r[5]];
     const skin = flashWhite ? lift(ramp.skin) : ramp.skin;
     const main = flashWhite ? lift(ramp.clothMain) : ramp.clothMain;
     const light = flashWhite ? lift(ramp.clothLight) : ramp.clothLight;
@@ -346,13 +392,13 @@ export function createRenderer(canvas) {
     const cw = Math.round((seg.chestHalf + 10) / 2);
 
     // Back arm and leg (darker tones, slightly slimmer).
-    segDraw(w(armB.sh), w(armB.el), 4.2, 3.4, main, 1);
-    segDraw(w(armB.el), w(armB.wr), 3.2, 2.5, skin, 1);
-    segPart(w(armB.el), w(armB.wr), 0.72, 0.95, 3.2, 3.0, light[1]);
+    segDraw(w(armB.sh), w(armB.el), 4.2, 3.4, main, 2);
+    segDraw(w(armB.el), w(armB.wr), 3.2, 2.5, skin, 2);
+    segPart(w(armB.el), w(armB.wr), 0.72, 0.95, 3.2, 3.0, light[2]);
     fist(w(armB.wr), skin);
-    segDraw(w(legB.hip), w(legB.knee), 6.2, 4.6, pants, 1);
-    segDraw(w(legB.knee), w(legB.ank), 4.6, 3.2, pants, 1);
-    segPart(w(legB.knee), w(legB.ank), 0.68, 1.0, 3.4, 4.8, pants[1]);
+    segDraw(w(legB.hip), w(legB.knee), 6.2, 4.6, pants, 2);
+    segDraw(w(legB.knee), w(legB.ank), 4.6, 3.2, pants, 2);
+    segPart(w(legB.knee), w(legB.ank), 0.68, 1.0, 3.4, 4.8, pants[2]);
     shoe(w(legB.ank), ramp.wood, dir);
 
     // Torso: tapered hexagon, wide chest curving to a narrow
@@ -371,16 +417,20 @@ export function createRenderer(canvas) {
       [pelvisW.x - dir * (pw + 1), pelvisW.y + 1],
       [midX - dir * mw, midY],
     ];
-    P.poly(torsoPts, main[2]);
+    P.poly(torsoPts, main[3]);
     // Lit front half (facing side).
     P.poly([
       [chestW.x, chestW.y], torsoPts[1], torsoPts[2], torsoPts[3],
       [pelvisW.x, pelvisW.y + 1], [midX, midY],
-    ], main[3]);
-    // Shadow strip on the back edge.
+    ], main[4]);
+    // Shadow strip on the back edge with a deep core inset.
     P.poly([
       torsoPts[0], [chestW.x - dir * (cwT - 4), chestW.y],
       [midX - dir * (mw - 3), midY], [pelvisW.x - dir * (pw - 2), pelvisW.y + 1], torsoPts[4], torsoPts[5],
+    ], main[2]);
+    P.poly([
+      torsoPts[0], [chestW.x - dir * (cwT - 2), chestW.y],
+      [midX - dir * (mw - 1), midY], [pelvisW.x - dir * pw, pelvisW.y + 1], torsoPts[4], torsoPts[5],
     ], main[1]);
     P.polyOutline(torsoPts, OUT);
     // Shoulder caps at the real shoulder joints so arms grow
@@ -388,37 +438,42 @@ export function createRenderer(canvas) {
     const shB = w(armB.sh);
     const shF = w(armF.sh);
     P.disc(shB.x, shB.y, 6, OUT);
-    P.disc(shB.x, shB.y, 4, main[2]);
+    P.disc(shB.x, shB.y, 4, main[3]);
     P.disc(shF.x, shF.y, 6, OUT);
-    P.disc(shF.x, shF.y, 4, main[3]);
-    // Rim light on the sun side (front edge).
-    P.line(chestW.x + dir * cwT, chestW.y, midX + dir * mw, midY, main[3]);
-    P.line(midX + dir * mw, midY, pelvisW.x + dir * (pw + 1), pelvisW.y + 1, main[3]);
+    P.disc(shF.x, shF.y, 4, main[4]);
+    P.px(shF.x + dir * 2, shF.y - 3, main[5]);
+    // Warm rim light on the back edge (sun behind the arena)
+    // and a light line down the front edge.
+    P.line(chestW.x - dir * cwT, chestW.y, midX - dir * mw, midY, RIM);
+    P.line(midX - dir * mw, midY, pelvisW.x - dir * (pw + 1), pelvisW.y + 1, RIM);
+    P.line(chestW.x + dir * cwT, chestW.y, midX + dir * mw, midY, main[5]);
+    P.line(midX + dir * mw, midY, pelvisW.x + dir * (pw + 1), pelvisW.y + 1, main[4]);
 
     if (rig.bulky) {
       // Layered pauldrons, chest plate with ridge, three
       // tapered armour bands, tassets with trim.
       for (const shP of [shB, shF]) {
         P.disc(shP.x, shP.y, 9, OUT);
-        P.disc(shP.x, shP.y, 7, metal[1]);
-        P.disc(shP.x, shP.y - 2, 5, metal[2]);
-        P.px(shP.x - 2, shP.y - 4, metal[3]);
-        P.px(shP.x + 2, shP.y - 3, metal[3]);
+        P.disc(shP.x, shP.y, 7, metal[2]);
+        P.disc(shP.x, shP.y - 2, 5, metal[3]);
+        P.px(shP.x - 2, shP.y - 4, metal[5]);
+        P.px(shP.x + 2, shP.y - 3, metal[4]);
+        P.px(shP.x - 6, shP.y + 2, RIM);
       }
-      // Chest plate inset.
+      // Chest plate inset with a hard specular streak.
       const plateTop = chestW.y + 4;
       const plateBot = Math.round(lerp(chestW.y, pelvisW.y, 0.38));
       P.poly([
         [chestW.x - dir * (cwT - 8), plateTop], [chestW.x + dir * (cwT - 8), plateTop],
         [midX + dir * (mw - 6), plateBot], [midX - dir * (mw - 6), plateBot],
-      ], metal[1]);
+      ], metal[2]);
       P.polyOutline([
         [chestW.x - dir * (cwT - 8), plateTop], [chestW.x + dir * (cwT - 8), plateTop],
         [midX + dir * (mw - 6), plateBot], [midX - dir * (mw - 6), plateBot],
-      ], metal[0]);
-      P.line(chestW.x, plateTop + 1, midX, plateBot - 1, metal[2]);
-      P.line(chestW.x - dir * 8, plateTop + 6, chestW.x - dir * 3, plateTop + 9, metal[2]);
-      P.line(chestW.x + dir * 8, plateTop + 6, chestW.x + dir * 3, plateTop + 9, metal[2]);
+      ], metal[1]);
+      P.line(chestW.x, plateTop + 1, midX, plateBot - 1, metal[3]);
+      P.line(chestW.x - dir * 8, plateTop + 6, chestW.x - dir * 3, plateTop + 9, metal[3]);
+      P.line(chestW.x + dir * 8, plateTop + 6, chestW.x + dir * 3, plateTop + 9, metal[5]);
       for (let i = 0; i < 3; i++) {
         const k0 = 0.44 + i * 0.17;
         const k1 = k0 + 0.165;
@@ -431,16 +486,16 @@ export function createRenderer(canvas) {
         P.poly([
           [cx0 - dir * w0, cy0], [cx0 + dir * w0, cy0],
           [cx1 + dir * w1, cy1], [cx1 - dir * w1, cy1],
-        ], metal[1]);
-        P.line(cx0 - dir * (w0 - 1), cy0 + 1, cx0 + dir * (w0 - 1), cy0 + 1, i === 1 ? c.trim : metal[2]);
-        P.line(cx1 - dir * (w1 - 1), cy1 - 1, cx1 + dir * (w1 - 1), cy1 - 1, metal[0]);
+        ], metal[2]);
+        P.line(cx0 - dir * (w0 - 1), cy0 + 1, cx0 + dir * (w0 - 1), cy0 + 1, i === 1 ? c.trim : metal[3]);
+        P.line(cx1 - dir * (w1 - 1), cy1 - 1, cx1 + dir * (w1 - 1), cy1 - 1, metal[1]);
       }
       for (const sgn of [-1, 0, 1]) {
         const tx = pelvisW.x + sgn * 8;
         P.poly([
           [tx - 5, pelvisW.y + 1], [tx + 5, pelvisW.y + 1],
           [tx + 3 + sway, pelvisW.y + 13], [tx - 3 + sway, pelvisW.y + 13],
-        ], metal[1]);
+        ], metal[2]);
         P.polyOutline([
           [tx - 5, pelvisW.y + 1], [tx + 5, pelvisW.y + 1],
           [tx + 3 + sway, pelvisW.y + 13], [tx - 3 + sway, pelvisW.y + 13],
@@ -454,29 +509,29 @@ export function createRenderer(canvas) {
       P.poly([
         [chestW.x - dir * 5, chestW.y + 2], [chestW.x + dir * 5, chestW.y + 2],
         [chestW.x + dir * 1, chestMidY],
-      ], skin[2]);
-      P.line(chestW.x - dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[0]);
-      P.line(chestW.x + dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[0]);
-      P.px(chestW.x + dir * 2, chestW.y + 6, skin[3]);
+      ], skin[3]);
+      P.line(chestW.x - dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[1]);
+      P.line(chestW.x + dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[1]);
+      P.px(chestW.x + dir * 2, chestW.y + 6, skin[5]);
       // Sash: diagonal band across the torso.
       const sTop = { x: chestW.x - dir * (cwT - 2), y: chestW.y + 6 };
       const sBot = { x: pelvisW.x + dir * (pw - 2), y: pelvisW.y - 4 };
-      segPart(sTop, sBot, 0, 1, 4, 4, light[2]);
-      segPart(sTop, sBot, 0, 1, 2, 2, light[3], false);
-      segPart(sTop, sBot, 0.3, 0.36, 4, 4, light[0], false);
-      segPart(sTop, sBot, 0.62, 0.68, 4, 4, light[0], false);
+      segPart(sTop, sBot, 0, 1, 4, 4, light[3]);
+      segPart(sTop, sBot, 0, 1, 2, 2, light[4], false);
+      segPart(sTop, sBot, 0.3, 0.36, 4, 4, light[1], false);
+      segPart(sTop, sBot, 0.62, 0.68, 4, 4, light[1], false);
       // Sarong skirt.
       const hemY = pelvisW.y + 14;
       const sarong = [
         [pelvisW.x - pw, pelvisW.y], [pelvisW.x + pw, pelvisW.y],
         [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
       ];
-      P.poly(sarong, light[1]);
+      P.poly(sarong, light[2]);
       P.poly([
         [pelvisW.x, pelvisW.y], sarong[1], sarong[2], [pelvisW.x + sway, hemY],
-      ], light[2]);
+      ], light[3]);
       P.polyOutline(sarong, OUT);
-      for (const fx of [-7, -2, 3, 8]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 2, light[0]);
+      for (const fx of [-7, -2, 3, 8]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 2, light[1]);
       P.line(pelvisW.x - pw - 1 + sway, hemY - 2, pelvisW.x + pw + 1 + sway, hemY - 2, c.trim);
       P.rect(pelvisW.x - pw - 2, pelvisW.y - 1, (pw + 2) * 2, 3, c.trim);
     }
@@ -484,18 +539,18 @@ export function createRenderer(canvas) {
     P.poly([
       [pelvisW.x - pw - 1, pelvisW.y - 2], [pelvisW.x + pw + 1, pelvisW.y - 2],
       [pelvisW.x + pw + 1, pelvisW.y + 2], [pelvisW.x - pw - 1, pelvisW.y + 2],
-    ], ramp.wood[1]);
+    ], ramp.wood[2]);
     P.rect(pelvisW.x - 3, pelvisW.y - 2, 6, 4, c.trim);
-    P.px(pelvisW.x, pelvisW.y, ramp.wood[0]);
+    P.px(pelvisW.x, pelvisW.y, ramp.wood[1]);
     // Neck: thick segment from chest up into the head disc so
     // the head never floats.
     const headW = w(head);
-    segDraw(chestW, { x: headW.x, y: headW.y + 7 }, 4.8, 4.2, skin, 1);
+    segDraw(chestW, { x: headW.x, y: headW.y + 7 }, 4.8, 4.2, skin, 2);
 
     // Front leg: thigh, shin, pant flare at the ankle.
-    segDraw(w(legF.hip), w(legF.knee), 7.0, 5.0, pants, 2);
-    segDraw(w(legF.knee), w(legF.ank), 5.0, 3.6, pants, 2);
-    segPart(w(legF.knee), w(legF.ank), 0.68, 1.0, 3.8, 5.4, pants[2]);
+    segDraw(w(legF.hip), w(legF.knee), 7.0, 5.0, pants, 3);
+    segDraw(w(legF.knee), w(legF.ank), 5.0, 3.6, pants, 3);
+    segPart(w(legF.knee), w(legF.ank), 0.68, 1.0, 3.8, 5.4, pants[3]);
     shoe(w(legF.ank), ramp.wood, dir);
     const move = f.state === STATE.ATTACK ? f.attack : null;
     const active = move && f.stateT >= move.startup && f.stateT < move.startup + move.active;
@@ -510,10 +565,10 @@ export function createRenderer(canvas) {
     drawHead(f, w(head), skin, ramp, c, sway);
 
     // Front arm: sleeved upper arm, skin forearm, cuff at wrist.
-    segDraw(w(armF.sh), w(armF.el), 4.6, 3.6, main, 2);
-    segPart(w(armF.sh), w(armF.el), 0.78, 1.0, 3.6, 3.4, main[3]);
-    segDraw(w(armF.el), w(armF.wr), 3.4, 2.6, skin, 2);
-    segPart(w(armF.el), w(armF.wr), 0.72, 0.95, 3.4, 3.2, light[2]);
+    segDraw(w(armF.sh), w(armF.el), 4.6, 3.6, main, 3);
+    segPart(w(armF.sh), w(armF.el), 0.78, 1.0, 3.6, 3.4, main[4]);
+    segDraw(w(armF.el), w(armF.wr), 3.4, 2.6, skin, 3);
+    segPart(w(armF.el), w(armF.wr), 0.72, 0.95, 3.4, 3.2, light[3]);
     if (f.blocking || f.state === STATE.BLOCKSTUN) {
       P.ellipseOutline(chestW.x + dir * 22, chestW.y + 14, 8, 28, '#b4f5ff');
       P.ellipse(chestW.x + dir * 22, chestW.y + 14, 6, 24, '#2a7d94');
@@ -530,19 +585,23 @@ export function createRenderer(canvas) {
     const r = 13;
     const dir = f.facing;
     const hurt = f.state === STATE.HITSTUN;
-    // Face: skull disc, jaw shadow, ear, cheek light.
+    // Face: skull disc, jaw shadow, ear, cheek light, warm rim
+    // along the top-back of the skull.
     P.disc(x, y, r + 1, OUT);
-    P.disc(x, y, r, skin[2]);
-    P.disc(x - dir * 6, y + 6, 6, skin[1]);
-    P.disc(x + dir * 6, y + 4, 4, skin[3]);
-    P.disc(x - dir * 10, y + 1, 3, skin[1]);
-    P.px(x - dir * 10, y + 1, skin[0]);
+    P.disc(x, y, r, skin[3]);
+    P.disc(x - dir * 6, y + 6, 6, skin[2]);
+    P.disc(x + dir * 6, y + 4, 4, skin[4]);
+    P.disc(x - dir * 10, y + 1, 3, skin[2]);
+    P.px(x - dir * 10, y + 1, skin[1]);
+    for (let a = -2.4; a <= -0.9; a += 0.22) {
+      P.px(x + Math.round(Math.cos(a) * (r + 1)) * dir, y + Math.round(Math.sin(a) * (r + 1)), RIM);
+    }
     // Eye with white, pupil and glint; angled brow; nose; mouth.
     P.rect(x + dir * 4, y - 2, 5, 4, '#ffffff');
     P.rect(x + dir * 7, y - 2, 3, 4, '#160f20');
     P.px(x + dir * 5, y - 1, '#ffffff');
     P.line(x + dir * 3, y - 6 + (hurt ? 2 : 0), x + dir * 9, y - 7 + (hurt ? 1 : 0), '#160f20');
-    P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[0]);
+    P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[1]);
     if (hurt) {
       P.line(x + dir * 5, y + 10, x + dir * 9, y + 8, '#160f20');
       P.line(x + dir * 5, y + 8, x + dir * 9, y + 10, '#160f20');
@@ -556,43 +615,44 @@ export function createRenderer(canvas) {
       P.poly([
         [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
         [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
-      ], ramp.clothMain[2]);
+      ], ramp.clothMain[3]);
       P.polyOutline([
         [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
         [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
       ], OUT);
-      P.line(x - r + 2, y - 6, x + r - 4, y - r + 1, ramp.clothMain[3]);
-      P.line(x - r + 4, y - 3, x + r - 2, y - r + 4, ramp.clothMain[1]);
+      P.line(x - r + 2, y - 6, x + r - 4, y - r + 1, ramp.clothMain[4]);
+      P.line(x - r + 4, y - 3, x + r - 2, y - r + 4, ramp.clothMain[2]);
       P.rect(x - r, y - 5, r * 2 + 1, 3, c.trim);
       P.rect(x - r, y - 5, r * 2 + 1, 1, '#fff3c4');
       P.disc(x + dir * 4, y - r - 3, 5, OUT);
-      P.disc(x + dir * 4, y - r - 3, 4, ramp.clothMain[3]);
+      P.disc(x + dir * 4, y - r - 3, 4, ramp.clothMain[4]);
       P.px(x + dir * 3, y - r - 4, '#fff3c4');
       P.poly([
         [x - dir * (r + 1), y - 3], [x - dir * (r + 9) + sway, y + 7],
         [x - dir * (r + 4) + sway, y + 18], [x - dir * (r - 1), y + 3],
-      ], ramp.clothMain[2]);
-      P.line(x - dir * (r + 2), y, x - dir * (r + 5) + sway, y + 14, ramp.clothMain[1]);
-      P.rect(x - dir * r - 1, y - 1, 4, 7, ramp.hair[1]);
+      ], ramp.clothMain[3]);
+      P.line(x - dir * (r + 2), y, x - dir * (r + 5) + sway, y + 14, ramp.clothMain[2]);
+      P.rect(x - dir * r - 1, y - 1, 4, 7, ramp.hair[2]);
     } else {
       // Helmet: dome with ridge, tall crest, trim band,
       // tapered cheek guards with rivets, metal shine.
       P.disc(x, y - 4, r + 2, OUT);
-      P.disc(x, y - 4, r + 1, ramp.metal[2]);
-      P.rect(x - r - 1, y - 1, (r + 1) * 2, r + 2, skin[2]);
-      P.disc(x, y, r, skin[2]);
-      P.disc(x - dir * 6, y + 6, 6, skin[1]);
+      P.disc(x, y - 4, r + 1, ramp.metal[3]);
+      P.rect(x - r - 1, y - 1, (r + 1) * 2, r + 2, skin[3]);
+      P.disc(x, y, r, skin[3]);
+      P.disc(x - dir * 6, y + 6, 6, skin[2]);
       P.rect(x + dir * 4, y - 2, 5, 4, '#ffffff');
       P.rect(x + dir * 7, y - 2, 3, 4, '#160f20');
       P.px(x + dir * 5, y - 1, '#ffffff');
       P.line(x + dir * 3, y - 6, x + dir * 9, y - 7, '#160f20');
-      P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[0]);
+      P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[1]);
       P.line(x + dir * 5, y + 9, x + dir * 9, y + 9, '#160f20');
-      // Dome shading + ridge + shine.
-      P.disc(x - dir * 6, y - 8, 6, ramp.metal[1]);
-      P.line(x - dir * 10, y - 10, x + dir * 8, y - 13, ramp.metal[3]);
-      P.px(x + dir * 2, y - 12, ramp.metal[3]);
-      P.px(x + dir * 4, y - 10, ramp.metal[3]);
+      // Dome shading + ridge + hard specular streak.
+      P.disc(x - dir * 6, y - 8, 6, ramp.metal[2]);
+      P.line(x - dir * 10, y - 10, x + dir * 8, y - 13, ramp.metal[4]);
+      P.px(x + dir * 2, y - 12, ramp.metal[5]);
+      P.px(x + dir * 4, y - 10, ramp.metal[5]);
+      P.px(x - dir * 12, y - 6, RIM);
       P.rect(x - r - 2, y - 3, (r + 2) * 2, 3, c.trim);
       P.rect(x - r - 2, y - 3, (r + 2) * 2, 1, '#dffbff');
       // Crest: mohawk fin along the dome.
@@ -609,13 +669,13 @@ export function createRenderer(canvas) {
         P.poly([
           [gx - 3, y - 1], [gx + 3, y - 1],
           [gx + 2, y + 11], [gx - 2, y + 11],
-        ], ramp.metal[1]);
+        ], ramp.metal[2]);
         P.polyOutline([
           [gx - 3, y - 1], [gx + 3, y - 1],
           [gx + 2, y + 11], [gx - 2, y + 11],
         ], OUT);
-        P.px(gx, y + 3, ramp.metal[3]);
-        P.px(gx, y + 8, ramp.metal[0]);
+        P.px(gx, y + 3, ramp.metal[5]);
+        P.px(gx, y + 8, ramp.metal[1]);
       }
     }
   }
@@ -628,37 +688,56 @@ export function createRenderer(canvas) {
     const X = (n) => Math.round(lx + dir * n * S);
     const Y = (n) => Math.round(gy + n * S);
     const dseg = (x1, y1, x2, y2, wA, wB, r, tone) => segDraw({ x: X(x1), y: Y(y1) }, { x: X(x2), y: Y(y2) }, wA, wB, r, tone);
-    dseg(-16, -8, -34, -6, 5.4, 3.8, pants, 1);
-    dseg(-34, -6, -50, -4, 4.0, 2.8, pants, 2);
+    dseg(-16, -8, -34, -6, 5.4, 3.8, pants, 2);
+    dseg(-34, -6, -50, -4, 4.0, 2.8, pants, 3);
     shoe({ x: X(-52), y: Y(-1) }, ramp.wood, -dir);
-    dseg(-14, -12, -30, -12, 6.0, 4.2, pants, 2);
-    dseg(-30, -12, -46, -10, 4.4, 3.0, pants, 2);
+    dseg(-14, -12, -30, -12, 6.0, 4.2, pants, 3);
+    dseg(-30, -12, -46, -10, 4.4, 3.0, pants, 3);
     shoe({ x: X(-48), y: Y(-4) }, ramp.wood, -dir);
-    P.poly([[X(-20), Y(-15)], [X(18), Y(-17)], [X(20), Y(-5)], [X(-18), Y(-4)]], main[2]);
-    P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(18), Y(-12)], [X(-18), Y(-12)]], main[3]);
+    P.poly([[X(-20), Y(-15)], [X(18), Y(-17)], [X(20), Y(-5)], [X(-18), Y(-4)]], main[3]);
+    P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(18), Y(-12)], [X(-18), Y(-12)]], main[4]);
     if (f.id === 'gerbang') {
-      P.poly([[X(-8), Y(-16)], [X(14), Y(-16)], [X(14), Y(-6)], [X(-8), Y(-6)]], metal[1]);
+      P.poly([[X(-8), Y(-16)], [X(14), Y(-16)], [X(14), Y(-6)], [X(-8), Y(-6)]], metal[2]);
       P.line(X(-8), Y(-12), X(14), Y(-12), c.trim);
     } else {
-      P.poly([[X(-10), Y(-16)], [X(10), Y(-16)], [X(10), Y(-10)], [X(-10), Y(-10)]], ramp.clothLight[1]);
+      P.poly([[X(-10), Y(-16)], [X(10), Y(-16)], [X(10), Y(-10)], [X(-10), Y(-10)]], ramp.clothLight[2]);
     }
-    dseg(12, -14, 24, -8, 4.2, 3.2, main, 1);
-    dseg(24, -8, 34, -10, 3.0, 2.4, skin, 2);
+    dseg(12, -14, 24, -8, 4.2, 3.2, main, 2);
+    dseg(24, -8, 34, -10, 3.0, 2.4, skin, 3);
     fist({ x: X(36), y: Y(-5) }, skin);
     const hx = X(30);
     const hy = Y(-5);
     P.disc(hx, hy, 13, OUT);
-    P.disc(hx, hy, 11, skin[2]);
+    P.disc(hx, hy, 11, skin[3]);
     P.line(hx + 3, hy - 3, hx + 8, hy + 3, '#160f20');
     P.line(hx + 8, hy - 3, hx + 3, hy + 3, '#160f20');
     if (f.id === 'keris') {
-      P.rect(hx - 11, hy - 11, 22, 5, main[2]);
+      P.rect(hx - 11, hy - 11, 22, 5, main[3]);
     } else {
-      P.disc(hx, hy - 3, 11, metal[2]);
-      P.rect(hx - 11, hy - 3, 22, 5, skin[2]);
+      P.disc(hx, hy - 3, 11, metal[3]);
+      P.rect(hx - 11, hy - 3, 22, 5, skin[3]);
     }
     drawWeapon(f, ramp, c, { x: X(36), y: Y(-5) }, Math.PI / 2, false, 0, true);
     void flashWhite;
+  }
+
+  // Slash crescent: the 2.5D swing trail. Three nested arc
+  // bands (accent outer, light mid, white core) sweeping from
+  // the hand in the facing direction.
+  function slashArc(cx, cy, dir, radius, accent, light) {
+    const band = (r0, r1, color) => {
+      const pts = [];
+      for (let a = -1.15; a <= 0.55; a += 0.14) {
+        pts.push([cx + dir * Math.round(Math.cos(a) * r1), cy + Math.round(Math.sin(a) * r1)]);
+      }
+      for (let a = 0.55; a >= -1.15; a -= 0.14) {
+        pts.push([cx + dir * Math.round(Math.cos(a) * r0), cy + Math.round(Math.sin(a) * r0)]);
+      }
+      P.poly(pts, color);
+    };
+    band(radius - 12, radius, accent);
+    band(radius - 8, radius - 3, light);
+    band(radius - 5, radius - 4, '#ffffff');
   }
 
   function drawWeapon(f, ramp, c, handPos, foreAngle, active, sway, dropped = false) {
@@ -676,23 +755,26 @@ export function createRenderer(canvas) {
         y: Math.round(handPos.y + dy * t + pyn * off),
       });
       if (active) {
+        slashArc(handPos.x, handPos.y, dir, 42, '#e05c2e', '#ffb03a');
         for (let a = -0.7; a <= 0.5; a += 0.15) {
-          P.px(handPos.x + dir * Math.round(Math.cos(a) * 28), handPos.y + Math.round(Math.sin(a) * 28), '#fff6dc');
+          P.px(handPos.x + dir * Math.round(Math.cos(a) * 46), handPos.y + Math.round(Math.sin(a) * 46), '#fff6dc');
         }
       }
       const h0 = at(-6, 0); const h1 = at(2, 0);
-      P.thickLine(h0.x, h0.y, h1.x, h1.y, 2, ramp.wood[1]);
+      P.thickLine(h0.x, h0.y, h1.x, h1.y, 2, ramp.wood[2]);
       const g = at(4, 0);
       P.rect(g.x - 2, g.y - 2, 4, 6, c.trim);
       const blade = [];
       for (let t = 6; t <= 38; t += 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 - 2));
       for (let t = 38; t >= 6; t -= 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 + 2));
-      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
-      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
+      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[4]);
+      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[1]);
       for (let t = 8; t <= 36; t += 4) {
         const p = at(t, Math.sin(t * 0.45) * 2.4);
-        P.px(p.x, p.y, ramp.metal[1]);
+        P.px(p.x, p.y, ramp.metal[2]);
       }
+      const glint = at(20, Math.sin(20 * 0.45) * 2.4 - 1);
+      P.px(glint.x, glint.y, ramp.metal[5]);
       if (active) { const tip = at(38, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); P.px(tip.x - 1, tip.y, '#ffffff'); P.px(tip.x + 1, tip.y, '#ffffff'); }
     } else {
       let angle = dropped ? 0.05 : foreAngle - Math.PI / 2 + 0.1;
@@ -708,19 +790,24 @@ export function createRenderer(canvas) {
       if (active) {
         const s0 = at(32, -4); const s1 = at(80, -4);
         P.line(s0.x, s0.y, s1.x, s1.y, '#b4f5ff');
+        const s2 = at(40, 3); const s3 = at(76, 3);
+        P.line(s2.x, s2.y, s3.x, s3.y, '#4fd8e8');
+        slashArc(handPos.x + dx * 38, handPos.y + dy * 38, dir, 46, '#1c7d94', '#4fd8e8');
       }
       const butt = at(-44, 0); const tipBase = at(56, 0);
-      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 2, ramp.wood[1]);
-      P.line(butt.x, butt.y - 1, tipBase.x, tipBase.y - 1, ramp.wood[3]);
+      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 2, ramp.wood[2]);
+      P.line(butt.x, butt.y - 1, tipBase.x, tipBase.y - 1, ramp.wood[4]);
       const cap = at(-46, 0);
-      P.rect(cap.x - 2, cap.y - 2, 4, 6, ramp.metal[1]);
+      P.rect(cap.x - 2, cap.y - 2, 4, 6, ramp.metal[2]);
       const collar = at(54, 0);
       P.rect(collar.x - 2, collar.y - 2, 4, 6, c.trim);
       const blade = [at(56, -4), at(72, -2), at(84, 0), at(72, 2), at(56, 4), at(62, 0)];
-      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
-      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
+      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[4]);
+      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[1]);
       const r0 = at(58, 0); const r1 = at(82, 0);
-      P.line(r0.x, r0.y, r1.x, r1.y, ramp.metal[1]);
+      P.line(r0.x, r0.y, r1.x, r1.y, ramp.metal[2]);
+      const glint = at(70, -1);
+      P.px(glint.x, glint.y, ramp.metal[5]);
       if (active) { const tip = at(84, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#b4f5ff'); }
       const t0 = at(52, 2);
       P.poly([[t0.x, t0.y], [t0.x - dir * 6 + sway, t0.y + 10], [t0.x + dir * 2, t0.y + 8]], c.main);
@@ -819,27 +906,29 @@ export function createRenderer(canvas) {
       const c = f.def.colors;
       octx.fillStyle = c.dark;
       octx.fillRect(0, 0, 18, 18);
-      OP.poly([[1, 18], [3, 12], [15, 12], [17, 18]], ramp.clothMain[2]);
+      OP.poly([[1, 18], [3, 12], [15, 12], [17, 18]], ramp.clothMain[3]);
       OP.disc(9, 8, 5, OUT);
-      OP.disc(9, 8, 4, ramp.skin[2]);
-      OP.disc(7, 10, 2, ramp.skin[1]);
+      OP.disc(9, 8, 4, ramp.skin[3]);
+      OP.disc(7, 10, 2, ramp.skin[2]);
       OP.px(11, 8, '#ffffff');
       OP.px(12, 8, '#160f20');
       OP.line(10, 6, 13, 6, '#160f20');
       OP.px(11, 11, '#160f20');
+      OP.px(5, 5, RIM);
       if (f.id === 'keris') {
-        OP.poly([[4, 7], [4, 3], [14, 3], [14, 7]], ramp.clothMain[2]);
+        OP.poly([[4, 7], [4, 3], [14, 3], [14, 7]], ramp.clothMain[3]);
         OP.rect(4, 6, 11, 1, c.trim);
-        OP.disc(8, 2, 2, ramp.clothMain[3]);
+        OP.disc(8, 2, 2, ramp.clothMain[4]);
       } else {
-        OP.disc(9, 7, 5, ramp.metal[2]);
-        OP.rect(4, 8, 11, 5, ramp.skin[2]);
+        OP.disc(9, 7, 5, ramp.metal[3]);
+        OP.rect(4, 8, 11, 5, ramp.skin[3]);
         OP.px(11, 8, '#ffffff');
         OP.px(12, 8, '#160f20');
         OP.rect(4, 7, 11, 1, c.trim);
         OP.rect(8, 0, 2, 3, c.main);
-        OP.rect(3, 8, 2, 4, ramp.metal[1]);
-        OP.rect(13, 8, 2, 4, ramp.metal[1]);
+        OP.rect(3, 8, 2, 4, ramp.metal[2]);
+        OP.rect(13, 8, 2, 4, ramp.metal[2]);
+        OP.px(7, 4, ramp.metal[5]);
       }
       portraitCache.set(key, off);
     }
@@ -865,36 +954,42 @@ export function createRenderer(canvas) {
     meterBar(a, 24, FIELD.height - 72, 400, false, game.frame);
     meterBar(b, FIELD.width - 24 - 400, FIELD.height - 72, 400, true, game.frame);
 
-    const tw = 184;
-    const tx = FIELD.width / 2 - tw / 2;
-    const ty = 12;
-    const oct = [
-      [tx + 18, ty], [tx + tw - 18, ty], [tx + tw, ty + 24],
-      [tx + tw, ty + 92], [tx + tw - 18, ty + 118], [tx + 18, ty + 118],
-      [tx, ty + 92], [tx, ty + 24],
-    ];
+    // Diamond timer plate (Granblue Versus style) with glow.
+    const tcx = FIELD.width / 2;
+    const tcy = 66;
+    const tr = 62;
+    const diamond = [[tcx, tcy - tr], [tcx + tr * 0.82, tcy], [tcx, tcy + tr], [tcx - tr * 0.82, tcy]];
+    const traceD = (pts, off) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + off, pts[0][1] + off);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + off, pts[i][1] + off);
+      ctx.closePath();
+    };
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
-    ctx.beginPath();
-    ctx.moveTo(oct[0][0] + 5, oct[0][1] + 5);
-    for (let i = 1; i < oct.length; i++) ctx.lineTo(oct[i][0] + 5, oct[i][1] + 5);
-    ctx.closePath();
+    traceD(diamond, 5);
     ctx.fill();
+    ctx.save();
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 14;
     ctx.fillStyle = 'rgba(12, 8, 24, 0.95)';
-    ctx.beginPath();
-    ctx.moveTo(oct[0][0], oct[0][1]);
-    for (let i = 1; i < oct.length; i++) ctx.lineTo(oct[i][0], oct[i][1]);
-    ctx.closePath();
+    traceD(diamond, 0);
     ctx.fill();
+    ctx.restore();
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 3;
+    traceD(diamond, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 246, 232, 0.35)';
+    ctx.lineWidth = 1;
+    traceD([[tcx, tcy - tr + 9], [tcx + tr * 0.82 - 8, tcy], [tcx, tcy + tr - 9], [tcx - tr * 0.82 + 8, tcy]], 0);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `bold 78px ${FONT}`;
+    ctx.font = `bold 58px ${FONT}`;
     ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
-    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), FIELD.width / 2, ty + 76);
-    ctx.font = `bold 15px ${FONT_UI}`;
+    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, tcy + 6);
+    ctx.font = `bold 13px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`ROUND ${game.round}`, FIELD.width / 2, ty + 106);
+    ctx.fillText(`ROUND ${game.round}`, tcx, tcy + 30);
     ctx.textAlign = 'left';
 
     comboCounter(a, 36, 236, false);
@@ -911,9 +1006,9 @@ export function createRenderer(canvas) {
   function healthBar(f, x, y, w, flip, frame) {
     const frac = Math.max(0, f.hp / ROUND.maxHp);
     const chip = Math.max(0, f.chipHp / ROUND.maxHp);
-    const barH = 44;
-    const skew = 18;
-    const port = 104;
+    const barH = 32;
+    const skew = 16;
+    const port = 96;
     const barX = flip ? x : x + port + 8;
     const barW = w - port - 8;
     portrait(f, flip ? x + w - port : x, y - 4, port, flip);
@@ -941,19 +1036,19 @@ export function createRenderer(canvas) {
     const hpW = barW * frac;
     const low = frac < 0.25;
     const pulse = low ? 0.72 + 0.28 * Math.sin(frame * 0.3) : 1;
-    // Stepped tones instead of a smooth gradient: three hard bands.
+    // Metallic stepped gradient: four hard bands, specular top.
     ctx.globalAlpha = pulse;
-    const bands = low ? ['#ff7b6b', STAGE_COLORS.hpLow, '#a81f1f'] : ['#ffe66d', STAGE_COLORS.hpFull, STAGE_COLORS.hpFullDark];
+    const bands = low ? ['#ffb0a0', '#ff7b6b', STAGE_COLORS.hpLow, '#a81f1f'] : ['#fff3a8', '#ffe66d', STAGE_COLORS.hpFull, STAGE_COLORS.hpFullDark];
     const fillX = flip ? barX + barW - hpW : barX;
-    ctx.fillStyle = bands[1];
-    ctx.fillRect(fillX, y, hpW, barH);
-    ctx.fillStyle = bands[0];
-    ctx.fillRect(fillX, y, hpW, 13);
     ctx.fillStyle = bands[2];
-    ctx.fillRect(fillX, y + barH - 11, hpW, 11);
+    ctx.fillRect(fillX, y, hpW, barH);
+    ctx.fillStyle = bands[1];
+    ctx.fillRect(fillX, y, hpW, 11);
+    ctx.fillStyle = bands[3];
+    ctx.fillRect(fillX, y + barH - 8, hpW, 8);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.fillRect(fillX, y + 3, hpW, 4);
+    ctx.fillStyle = bands[0];
+    ctx.fillRect(fillX, y + 2, hpW, 3);
     ctx.fillStyle = 'rgba(20, 10, 32, 0.6)';
     for (let i = 1; i < 10; i++) {
       ctx.fillRect(barX + (barW * i) / 10 - 1, y + 2, 3, barH - 4);
@@ -963,23 +1058,40 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 3;
     trace(framePts);
     ctx.stroke();
+    // Charge gauge: thin secondary bar under health (SF6 drive
+    // gauge style) showing special meter fill.
+    const gaugeY = y + barH + 6;
+    const gaugeH = 8;
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    ctx.fillRect(barX - 2, gaugeY - 2, barW + 4, gaugeH + 4);
+    ctx.fillStyle = STAGE_COLORS.meterBack;
+    ctx.fillRect(barX, gaugeY, barW, gaugeH);
+    const gFrac = Math.max(0, Math.min(1, f.meter / ROUND.maxMeter));
+    const gW = barW * gFrac;
+    ctx.fillStyle = f.meter >= ROUND.specialCost ? STAGE_COLORS.meterFull : STAGE_COLORS.meter;
+    ctx.fillRect(flip ? barX + barW - gW : barX, gaugeY, gW, gaugeH);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(flip ? barX + barW - gW : barX, gaugeY + 1, gW, 2);
+    ctx.strokeStyle = STAGE_COLORS.panelEdge;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(barX, gaugeY, barW, gaugeH);
     ctx.font = `bold 22px ${FONT}`;
     ctx.fillStyle = STAGE_COLORS.text;
     ctx.strokeStyle = 'rgba(10,6,20,0.85)';
     ctx.lineWidth = 4;
     ctx.textAlign = flip ? 'right' : 'left';
     const nameX = flip ? x + w - port - 8 : x + port + 8;
-    ctx.strokeText(f.def.name, nameX, y + barH + 28);
-    ctx.fillText(f.def.name, nameX, y + barH + 28);
+    ctx.strokeText(f.def.name, nameX, y + barH + 38);
+    ctx.fillText(f.def.name, nameX, y + barH + 38);
     ctx.font = `bold 17px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
     ctx.textAlign = flip ? 'left' : 'right';
     const hpX = flip ? x + 4 : x + w - 4;
-    ctx.strokeText(`${Math.ceil(f.hp)} HP`, hpX, y + barH + 28);
-    ctx.fillText(`${Math.ceil(f.hp)} HP`, hpX, y + barH + 28);
+    ctx.strokeText(`${Math.ceil(f.hp)} HP`, hpX, y + barH + 38);
+    ctx.fillText(`${Math.ceil(f.hp)} HP`, hpX, y + barH + 38);
     for (let i = 0; i < ROUND.winsNeeded; i++) {
       const px = flip ? x + w - port / 2 : x + port / 2;
-      const py = y + 118 + i * 22;
+      const py = y + 108 + i * 22;
       ctx.fillStyle = i < f.wins ? '#ffd166' : 'rgba(255,246,232,0.22)';
       ctx.beginPath();
       ctx.moveTo(px, py - 9);
@@ -1033,10 +1145,16 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = ready ? '#ffe66d' : STAGE_COLORS.panelEdge;
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, barH);
-    ctx.font = `bold 13px ${FONT_UI}`;
+    // Stock count big at the outer end (SF6 style), percent next
+    // to the label (Granblue style).
+    const stocks = Math.floor(f.meter / ROUND.specialCost);
+    ctx.font = `bold 30px ${FONT}`;
     ctx.fillStyle = ready ? '#ffe66d' : STAGE_COLORS.muted;
     ctx.textAlign = flip ? 'right' : 'left';
-    ctx.fillText(`SPECIAL ${Math.floor(f.meter)}${ready ? ' READY' : ''}`, flip ? x + w : x, y - 8);
+    ctx.fillText(String(stocks), flip ? x - 8 : x + w + 8, y + barH - 1);
+    ctx.font = `bold 13px ${FONT_UI}`;
+    ctx.textAlign = flip ? 'right' : 'left';
+    ctx.fillText(`SPECIAL ${Math.floor(f.meter)}%${ready ? ' READY' : ''}`, flip ? x + w : x, y - 8);
     ctx.textAlign = 'left';
   }
 
