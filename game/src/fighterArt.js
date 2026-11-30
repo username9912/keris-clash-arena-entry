@@ -1,10 +1,15 @@
-// Hand-drawn cel fighter art (V12, from RESEARCH_FIGHTING_V12).
+// Hand-drawn cel fighter art (V13, from RESEARCH_FIGHTING_V13).
 // Both fighters are drawn 100 percent in code as hand-drawn cel
-// sprites in the KOF XIII / Guilty Gear XX tradition: every body
-// mass is an anatomical bezier shape filled with hard cel shading
-// (base tone, clipped shadow shape, highlight shape, warm rim
-// light, dark outline), rendered at 2x supersample for clean
-// edges, then unified by one outer silhouette outline. No AI
+// sprites in the KOF XIII / Guilty Gear XX / SFIII tradition:
+// every body mass is an anatomical bezier shape filled with hard
+// cel shading in FOUR bands (deep shadow terminator, shadow,
+// base, highlight plus a thin specular strip), rendered at 2x
+// supersample for clean edges, then unified by one outer
+// silhouette outline. V13 upgrades over V12: tapered wizard robe
+// with a readable front leg (knee and shin, not a blob), organic
+// three-mass braided dwarf beard (not a square slab), 3/4 faces
+// with a smaller far eye, nose shadow and cheek line, chest
+// plate ridge on the dwarf, star emblem on the wizard hat. No AI
 // images, no segment dolls: clothing masses swallow the joints
 // so each pose reads as one drawn figure. Local space: origin
 // at the feet, x toward facing, y down (up is negative),
@@ -39,24 +44,33 @@ function fillPath(ctx, path, fill) {
   ctx.fill(path);
 }
 
-// Cel-shaded mass: base fill, hard shadow shape (same path
-// pushed toward the back-bottom, clipped inside), highlight
-// shape pushed toward the light, then a dark hand outline.
-// Light comes from the front-top (facing side), like the stage
-// sun behind the arena rim-lights the back edge.
+// Cel-shaded mass, four bands (V13): base fill, hard shadow
+// shape (same path pushed toward the back-bottom, clipped
+// inside), a deeper terminator band pushed further the same
+// way, highlight shape pushed toward the light, and a thin
+// specular strip pushed furthest toward the light. Then a dark
+// hand outline. Light comes from the front-top (facing side),
+// like the stage sun behind the arena rim-lights the back edge.
 function cel(ctx, pts, ramp, o = {}) {
   const base = o.base !== undefined ? o.base : 3;
   const shadow = o.shadow !== undefined ? o.shadow : 2;
   const light = o.light !== undefined ? o.light : 4;
+  const deep = Math.max(0, shadow - 1);
+  const spec = Math.min(5, light + 1);
   const path = smoothPath(pts);
   fillPath(ctx, path, ramp[base]);
   ctx.save();
   ctx.clip(path);
   ctx.translate(-7, 9);
   fillPath(ctx, path, ramp[shadow]);
-  ctx.translate(17, -21);
+  ctx.translate(-8, 10);
+  fillPath(ctx, path, ramp[deep]);
+  ctx.translate(25, -31);
   ctx.globalAlpha = 0.5;
   fillPath(ctx, path, ramp[light]);
+  ctx.translate(7, -8);
+  ctx.globalAlpha = 0.4;
+  fillPath(ctx, path, ramp[spec]);
   ctx.globalAlpha = 1;
   ctx.restore();
   if (o.outline !== false) {
@@ -165,7 +179,8 @@ function drawWizard(ctx, f, rig) {
   limb(ctx, armB.el, armB.wr, 10, 7.5, skin, { base: 2, shadow: 1, light: 3, bulge: 0.25 });
   fist(ctx, armB.wr, skin, 0.9);
 
-  // Robe: ONE flowing mass, shoulders to a wavy hem.
+  // Robe: ONE flowing mass, shoulders to a wavy hem, with a
+  // tapered waist so it reads as a garment, not a blob (V13).
   const hemPts = [];
   for (let i = 0; i <= 6; i++) {
     const hx = lerp(-robeW - 14, robeW + 2, i / 6);
@@ -174,10 +189,12 @@ function drawWizard(ctx, f, rig) {
   const robePts = [
     { x: chest.x - 36, y: chest.y - 8 },
     { x: chest.x + 32, y: chest.y - 12 },
-    { x: chest.x + 46, y: chest.y + 34 },
+    { x: chest.x + 42, y: chest.y + 30 },
+    { x: pelvis.x + 40, y: pelvis.y - 2 },
     { x: pelvis.x + robeW - 4, y: pelvis.y + 42 },
     ...hemPts.slice().reverse(),
     { x: pelvis.x - robeW - 28, y: pelvis.y + 30 },
+    { x: pelvis.x - 46, y: pelvis.y - 4 },
     { x: chest.x - 48, y: chest.y + 28 },
   ];
   const robePath = cel(ctx, robePts, main, { base: 3, shadow: 2, light: 4, lineW: 3 });
@@ -239,30 +256,51 @@ function drawWizard(ctx, f, rig) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(pelvis.x - 2, pelvis.y - 7, 4, 4);
 
-  // Front leg stepping out of the robe opening.
+  // Front leg stepping out of the robe opening, with a
+  // readable knee and shin so it never reads as a blob (V13).
   limb(ctx, legF.hip, legF.knee, 17, 12.5, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.25 });
   limb(ctx, legF.knee, legF.ank, 12.5, 8.5, ramp.pants, { base: 3, shadow: 2, light: 4, bulge: 0.22 });
+  cel(ctx, [
+    { x: legF.knee.x - 13, y: legF.knee.y - 8 }, { x: legF.knee.x + 12, y: legF.knee.y - 10 },
+    { x: legF.knee.x + 15, y: legF.knee.y + 4 }, { x: legF.knee.x + 4, y: legF.knee.y + 13 },
+    { x: legF.knee.x - 11, y: legF.knee.y + 10 },
+  ], ramp.pants, { base: 4, shadow: 3, light: 5, lineW: 2 });
+  line(ctx, [
+    { x: legF.knee.x + 8, y: legF.knee.y + 8 },
+    { x: legF.ank.x + 6, y: legF.ank.y - 16 },
+  ], ramp.pants[5], 3, 0.8);
   boot(ctx, legF.ank, ramp.wood);
   cel(ctx, [
     { x: pelvis.x - 10, y: pelvis.y - 4 }, { x: pelvis.x + 45, y: pelvis.y },
     { x: pelvis.x + 41, y: pelvis.y + 44 }, { x: pelvis.x + 4, y: pelvis.y + 40 },
   ], main, { base: 3, shadow: 2, light: 4, outline: false });
 
-  // Beard: layered pointed strands flowing over the chest.
-  const beardStrand = (cx, w, len, tone) => cel(ctx, [
+  // Beard: five wavy pointed strands flowing over the chest,
+  // each with a kinked edge so it reads as hair, not cloth (V13).
+  const beardStrand = (cx, w, len, tone, wave) => cel(ctx, [
     { x: cx - w, y: head.y + 8 }, { x: cx + w, y: head.y + 6 },
-    { x: cx + w * 0.55, y: head.y + len * 0.6 }, { x: cx, y: head.y + len },
-    { x: cx - w * 0.6, y: head.y + len * 0.55 },
+    { x: cx + w * 0.8 + wave, y: head.y + len * 0.34 },
+    { x: cx + w * 0.5 - wave, y: head.y + len * 0.62 },
+    { x: cx + wave * 0.4, y: head.y + len },
+    { x: cx - w * 0.55 - wave, y: head.y + len * 0.6 },
+    { x: cx - w * 0.85 + wave, y: head.y + len * 0.32 },
   ], hair, { base: tone, shadow: tone - 1, light: Math.min(5, tone + 1), lineW: 2 });
-  beardStrand(head.x - 17, 19, 104, 2);
-  beardStrand(head.x + 17, 19, 100, 3);
-  beardStrand(head.x, 21, 122, 3);
-  for (const bx of [-11, 0, 11]) {
+  beardStrand(head.x - 26, 14, 88, 2, 3);
+  beardStrand(head.x - 13, 16, 108, 3, -3);
+  beardStrand(head.x + 1, 17, 124, 3, 2);
+  beardStrand(head.x + 14, 16, 106, 4, -2);
+  beardStrand(head.x + 26, 13, 86, 3, 3);
+  for (const bx of [-18, -6, 6, 18]) {
     line(ctx, [
       { x: head.x + bx, y: head.y + 18 },
-      { x: head.x + bx * 0.7, y: head.y + 58 },
-      { x: head.x + bx * 0.35, y: head.y + 94 },
+      { x: head.x + bx * 0.72 + 3, y: head.y + 58 },
+      { x: head.x + bx * 0.38, y: head.y + 96 },
     ], hair[1], 2.2, 0.65);
+    line(ctx, [
+      { x: head.x + bx + 4, y: head.y + 20 },
+      { x: head.x + bx * 0.72 + 6, y: head.y + 56 },
+      { x: head.x + bx * 0.38 + 4, y: head.y + 92 },
+    ], hair[5], 1.8, 0.55);
   }
 
   drawWizardHead(ctx, f, head, skin, hair, main, c);
@@ -309,7 +347,15 @@ function drawWizardHead(ctx, f, head, skin, hair, main, c) {
     { x: x - r * 0.58, y: y + r * 0.02 }, { x: x - r * 0.32, y: y - r * 0.02 },
     { x: x - r * 0.34, y: y + r * 0.3 }, { x: x - r * 0.58, y: y + r * 0.3 },
   ], skin, { base: 2, shadow: 1, light: 3, lineW: 1.8 });
-  // Eye: white, glowing iris, pupil, sparkle. Brow angled.
+  // Far eye (3/4 face depth, V13): smaller, darker, half hidden.
+  ctx.fillStyle = '#e8e4da';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.02, y - r * 0.03, r * 0.13, r * 0.1, 0, 0, TAU); ctx.fill();
+  disc(ctx, x + r * 0.03, y - r * 0.03, r * 0.055, '#0d1a24');
+  line(ctx, [
+    { x: x - r * 0.18, y: y - r * 0.3 + (hurt ? 4 : 0) },
+    { x: x + r * 0.14, y: y - r * 0.34 + (hurt ? 2 : 0) },
+  ], '#241408', 3.6);
+  // Near eye: white, glowing iris, pupil, sparkle. Brow angled.
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.ellipse(x + r * 0.44, y - r * 0.04, r * 0.21, r * 0.15, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = c.accent;
@@ -321,8 +367,15 @@ function drawWizardHead(ctx, f, head, skin, hair, main, c) {
     { x: x + r * 0.14, y: y - r * 0.34 + (hurt ? 5 : 0) },
     { x: x + r * 0.72, y: y - r * 0.4 + (hurt ? 2 : 0) },
   ], '#241408', 4.5);
-  // Nose line + mouth under the moustache.
+  // Nose shadow wedge + nose line + cheek line + mouth (V13).
+  cel(ctx, [
+    { x: x + r * 0.86, y: y + r * 0.02 }, { x: x + r * 1.0, y: y + r * 0.1 },
+    { x: x + r * 0.82, y: y + r * 0.36 }, { x: x + r * 0.7, y: y + r * 0.2 },
+  ], skin, { base: 2, shadow: 1, light: 3, outline: false });
   line(ctx, [{ x: x + r * 0.98, y: y + r * 0.08 }, { x: x + r * 0.8, y: y + r * 0.34 }], skin[1], 2.8);
+  line(ctx, [
+    { x: x + r * 0.3, y: y + r * 0.3 }, { x: x + r * 0.52, y: y + r * 0.44 },
+  ], skin[1], 2, 0.7);
   line(ctx, [{ x: x + r * 0.36, y: y + r * 0.68 }, { x: x + r * 0.66, y: y + r * 0.66 }], skin[1], 2.8);
   // Moustache + side hair.
   cel(ctx, [
@@ -351,6 +404,30 @@ function drawWizardHead(ctx, f, head, skin, hair, main, c) {
   ctx.fillStyle = '#fff3c4';
   ctx.fillRect(x + r * 0.4, y - r * 0.6, 5, 5);
   line(ctx, [{ x: x - r * 0.34, y: y - r * 1.85 }, { x: x - r * 0.52, y: y - r * 2.35 }], main[5], 3, 0.9);
+  // Hat fold lines + gold star emblem on the cone (V13).
+  line(ctx, [
+    { x: x - r * 0.5, y: y - r * 0.62 }, { x: x - r * 0.34, y: y - r * 1.5 },
+    { x: x - r * 0.44, y: y - r * 2.1 },
+  ], main[1], 2.6, 0.8);
+  line(ctx, [
+    { x: x + r * 0.42, y: y - r * 0.62 }, { x: x + r * 0.3, y: y - r * 1.4 },
+  ], main[1], 2.4, 0.7);
+  const sxp = x + r * 0.06;
+  const syp = y - r * 1.55;
+  ctx.fillStyle = c.trim;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? 9 : 4;
+    const px = sxp + Math.cos(a) * rad;
+    const py = syp + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
 }
 
 function drawStaff(ctx, f, handPos, foreAngle) {
@@ -468,6 +545,17 @@ function drawDwarf(ctx, f, rig) {
   line(ctx, [{ x: chest.x - 52, y: chest.y + 30 }, { x: chest.x, y: chest.y + 38 }, { x: chest.x + 52, y: chest.y + 30 }], metal[1], 4, 0.9);
   line(ctx, [{ x: chest.x - 54, y: chest.y - 10 }, { x: chest.x + 54, y: chest.y - 10 }], metal[4], 3.5, 0.95);
   line(ctx, [{ x: chest.x, y: chest.y - 14 }, { x: chest.x, y: pelvis.y + 14 }], metal[1], 3, 0.7);
+  // Pec plate arcs + centre ridge highlight (V13).
+  line(ctx, [
+    { x: chest.x - 44, y: chest.y - 2 }, { x: chest.x - 22, y: chest.y + 10 }, { x: chest.x - 4, y: chest.y + 4 },
+  ], metal[4], 3, 0.8);
+  line(ctx, [
+    { x: chest.x + 44, y: chest.y - 2 }, { x: chest.x + 22, y: chest.y + 10 }, { x: chest.x + 4, y: chest.y + 4 },
+  ], metal[4], 3, 0.8);
+  line(ctx, [{ x: chest.x - 3, y: chest.y - 12 }, { x: chest.x - 3, y: pelvis.y + 12 }], metal[5], 2.4, 0.65);
+  // Battle scratches on the plate.
+  line(ctx, [{ x: chest.x + 26, y: chest.y + 44 }, { x: chest.x + 38, y: chest.y + 56 }], metal[5], 2, 0.7);
+  line(ctx, [{ x: chest.x - 40, y: chest.y + 48 }, { x: chest.x - 30, y: chest.y + 58 }], metal[1], 2, 0.7);
   ctx.restore();
   // Rivets along the seams.
   for (const rx of [-44, -22, 0, 22, 44]) {
@@ -500,36 +588,53 @@ function drawDwarf(ctx, f, rig) {
   limb(ctx, legF.knee, legF.ank, 14.5, 10.5, ramp.pants, { base: 3, shadow: 2, light: 4, bulge: 0.4 });
   boot(ctx, legF.ank, ramp.wood, true);
 
-  // Beard: big braided mass, split into two points at the tip.
-  const beardPath = cel(ctx, [
-    { x: head.x - 42, y: head.y + 6 }, { x: head.x + 42, y: head.y + 4 },
-    { x: head.x + 36, y: head.y + 58 }, { x: head.x + 22, y: head.y + 100 },
-    { x: head.x + 6, y: head.y + 82 }, { x: head.x - 8, y: head.y + 102 },
-    { x: head.x - 24, y: head.y + 80 }, { x: head.x - 36, y: head.y + 56 },
-  ], hair, { base: 3, shadow: 2, light: 4, lineW: 2.4 });
+  // Beard: THREE organic masses (V13), never a square slab:
+  // two wavy side locks and a centre braid with cross-hatch
+  // weave and gold rings, all with kinked pointed tips.
+  const lock = (cx, w, len, tone, wave) => cel(ctx, [
+    { x: cx - w, y: head.y + 2 }, { x: cx + w, y: head.y },
+    { x: cx + w * 0.9 + wave, y: head.y + len * 0.3 },
+    { x: cx + w * 0.55 - wave, y: head.y + len * 0.62 },
+    { x: cx + wave * 0.5, y: head.y + len },
+    { x: cx - w * 0.6 - wave, y: head.y + len * 0.58 },
+    { x: cx - w * 0.92 + wave, y: head.y + len * 0.28 },
+  ], hair, { base: tone, shadow: tone - 1, light: Math.min(5, tone + 1), lineW: 2.2 });
+  lock(head.x - 27, 19, 98, 2, 4);
+  lock(head.x + 27, 19, 94, 3, -4);
+  const braidPath = lock(head.x, 26, 118, 3, 3);
+  // Strand texture on the side locks.
+  for (const bx of [-36, -26, 26, 36]) {
+    line(ctx, [
+      { x: head.x + bx, y: head.y + 10 },
+      { x: head.x + bx * 0.9 + 3, y: head.y + 48 },
+      { x: head.x + bx * 0.66, y: head.y + 84 },
+    ], hair[1], 3, 0.75);
+    line(ctx, [
+      { x: head.x + bx + 4, y: head.y + 12 },
+      { x: head.x + bx * 0.9 + 6, y: head.y + 46 },
+      { x: head.x + bx * 0.66 + 4, y: head.y + 80 },
+    ], hair[5], 2, 0.5);
+  }
+  // Braid weave: diagonal cross-hatch clipped to the braid.
   ctx.save();
-  ctx.clip(beardPath);
-  for (const bx of [-30, -18, -6, 6, 18, 30]) {
+  ctx.clip(braidPath);
+  for (let i = 0; i < 6; i++) {
+    const by = head.y + 14 + i * 15;
     line(ctx, [
-      { x: head.x + bx, y: head.y + 12 },
-      { x: head.x + bx * 0.88, y: head.y + 50 },
-      { x: head.x + bx * 0.55, y: head.y + 92 },
-    ], hair[1], 3.4, 0.8);
+      { x: head.x - 18, y: by }, { x: head.x + 2, y: by + 11 }, { x: head.x + 18, y: by + 2 },
+    ], hair[1], 3.4, 0.85);
     line(ctx, [
-      { x: head.x + bx + 5, y: head.y + 14 },
-      { x: head.x + bx * 0.88 + 5, y: head.y + 50 },
-      { x: head.x + bx * 0.55 + 5, y: head.y + 90 },
-    ], hair[4], 2.2, 0.6);
+      { x: head.x + 18, y: by }, { x: head.x - 2, y: by + 11 }, { x: head.x - 18, y: by + 2 },
+    ], hair[5], 2.2, 0.55);
   }
   ctx.restore();
-  // Braid bands: gold arcs across the beard, not full rings.
-  for (const ry of [38, 62]) {
+  // Gold rings cinching the braid and lock tips.
+  for (const [rx, ry, rw] of [[head.x, 52, 17], [head.x, 84, 13], [head.x - 29, 74, 12], [head.x + 29, 70, 12]]) {
     line(ctx, [
-      { x: head.x - 30 + ry * 0.08, y: head.y + ry },
-      { x: head.x, y: head.y + ry + 6 },
-      { x: head.x + 30 - ry * 0.08, y: head.y + ry },
+      { x: rx - rw, y: head.y + ry }, { x: rx, y: head.y + ry + 5 }, { x: rx + rw, y: head.y + ry },
     ], c.trim, 4.5);
   }
+  disc(ctx, head.x, head.y + 108, 4, c.trim);
 
   drawDwarfHead(ctx, f, head, skin, hair, metal, c);
 
@@ -579,7 +684,11 @@ function drawDwarfHead(ctx, f, head, skin, hair, metal, c) {
     { x: x - r * 0.6, y: y + r * 0.04 }, { x: x - r * 0.34, y: y },
     { x: x - r * 0.36, y: y + r * 0.32 }, { x: x - r * 0.6, y: y + r * 0.32 },
   ], skin, { base: 2, shadow: 1, light: 3, lineW: 1.8 });
-  // Eye under a heavy brow ridge.
+  // Far eye (3/4 depth, V13).
+  ctx.fillStyle = '#e8e4da';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.04, y - r * 0.01, r * 0.12, r * 0.09, 0, 0, TAU); ctx.fill();
+  disc(ctx, x + r * 0.02, y - r * 0.01, r * 0.05, '#3a1c08');
+  // Near eye under a heavy brow ridge.
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.ellipse(x + r * 0.46, y - r * 0.02, r * 0.2, r * 0.13, 0, 0, TAU); ctx.fill();
   disc(ctx, x + r * 0.54, y - r * 0.02, r * 0.085, '#3a1c08');
@@ -589,8 +698,15 @@ function drawDwarfHead(ctx, f, head, skin, hair, metal, c) {
     { x: x + r * 0.12, y: y - r * 0.3 + (hurt ? 5 : 0) },
     { x: x + r * 0.76, y: y - r * 0.36 + (hurt ? 2 : 0) },
   ], hair[1], 6);
-  // Nose + mouth line above the beard.
+  // Nose shadow wedge + nose + cheek line + mouth (V13).
+  cel(ctx, [
+    { x: x + r * 0.88, y: y + r * 0.04 }, { x: x + r * 1.02, y: y + r * 0.12 },
+    { x: x + r * 0.84, y: y + r * 0.38 }, { x: x + r * 0.72, y: y + r * 0.2 },
+  ], skin, { base: 2, shadow: 1, light: 3, outline: false });
   line(ctx, [{ x: x + r * 1.0, y: y + r * 0.1 }, { x: x + r * 0.82, y: y + r * 0.36 }], skin[1], 3);
+  line(ctx, [
+    { x: x + r * 0.28, y: y + r * 0.34 }, { x: x + r * 0.5, y: y + r * 0.5 },
+  ], skin[1], 2.2, 0.7);
   line(ctx, [{ x: x + r * 0.38, y: y + r * 0.6 }, { x: x + r * 0.68, y: y + r * 0.58 }], skin[1], 3);
   // Helm: steel dome + brim band + nose guard + layered plume.
   cel(ctx, [
@@ -868,11 +984,15 @@ export function makePortrait(f) {
     ], ramp.hair, { base: 3, shadow: 2, light: 4, lineW: 2 });
     drawWizardHead(ctx, fake, { x: size / 2, y: size * 0.42, r: 34 }, ramp.skin, ramp.hair, ramp.clothMain, c);
   } else {
-    cel(ctx, [
-      { x: size / 2 - 36, y: size * 0.55 }, { x: size / 2 + 36, y: size * 0.53 },
-      { x: size / 2 + 26, y: size * 0.9 }, { x: size / 2, y: size },
-      { x: size / 2 - 24, y: size * 0.9 },
-    ], ramp.hair, { base: 2, shadow: 1, light: 3, lineW: 2 });
+    // Portrait beard: three pointed locks, same as the fighter (V13).
+    const pLock = (cx, w, len, tone) => cel(ctx, [
+      { x: cx - w, y: size * 0.52 }, { x: cx + w, y: size * 0.51 },
+      { x: cx + w * 0.6, y: size * 0.52 + len * 0.6 }, { x: cx, y: size * 0.52 + len },
+      { x: cx - w * 0.6, y: size * 0.52 + len * 0.6 },
+    ], ramp.hair, { base: tone, shadow: tone - 1, light: Math.min(5, tone + 1), lineW: 2 });
+    pLock(size / 2 - 26, 16, size * 0.4, 2);
+    pLock(size / 2 + 26, 16, size * 0.4, 3);
+    pLock(size / 2, 20, size * 0.48, 3);
     drawDwarfHead(ctx, fake, { x: size / 2, y: size * 0.44, r: 44 }, ramp.skin, ramp.hair, ramp.metal, c);
   }
   return cv;

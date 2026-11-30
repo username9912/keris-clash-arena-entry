@@ -1,4 +1,8 @@
-// The sunset arena stage, V10 smooth edition. The stage is drawn
+// The sunset arena stage, V13 edition (from RESEARCH_FIGHTING_V13:
+// star field and crescent moon in the dusk sky, a larger castle
+// keep with denser lit windows, a bigger varied crowd with hats
+// and raised arms, perspective stone tile grid and a larger
+// arcane rune circle with triangle). The stage is drawn
 // with smooth canvas operations (linear/radial gradients, bezier
 // silhouettes, rounded crowd figures) into the 640x360 world
 // buffer, which the renderer upscales WITH smoothing, so the
@@ -29,14 +33,16 @@ function makeRng(seed) {
 export function createStage(seed) {
   const rng = makeRng(seed);
   const crowd = [];
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 190; i++) {
     crowd.push({
       x: 6 + Math.floor(rng() * (LOW_W - 12)),
       row: i % 3,
       bob: rng() * Math.PI * 2,
       tone: rng(),
-      shirt: Math.floor(rng() * 6),
+      shirt: Math.floor(rng() * 8),
       skin: Math.floor(rng() * 3),
+      hat: rng() > 0.72 ? Math.floor(rng() * 3) : -1,
+      tall: 0.85 + rng() * 0.4,
     });
   }
   const tiles = [];
@@ -50,7 +56,8 @@ export function createStage(seed) {
   return { crowd, tiles, sparks };
 }
 
-const SHIRTS = ['#3a2a52', '#5c2e3e', '#274b5c', '#6b4a2a', '#43306b', '#2e5c46'];
+const SHIRTS = ['#3a2a52', '#5c2e3e', '#274b5c', '#6b4a2a', '#43306b', '#2e5c46', '#7c3f58', '#31572c'];
+const HATS = ['#8a6a2a', '#5c2e3e', '#274b5c'];
 const SKINS = ['#8a5a3b', '#a66a3e', '#c98a5e'];
 
 function grad(ctx, x0, y0, x1, y1, stops) {
@@ -113,6 +120,28 @@ export function drawStage(ctx, stage, frame, camX = LOW_W / 2) {
       [0.68, '#7c2753'], [0.82, '#b8433a'], [0.93, '#e05c2e'], [1, '#f07a3a'],
     ]);
     ctx.fillRect(-60, 0, LOW_W + 120, GY + 2);
+    // Stars in the upper sky + crescent moon (V13).
+    const starRng = makeRng(99);
+    for (let i = 0; i < 70; i++) {
+      const sx = starRng() * LOW_W;
+      const sy = starRng() * 92;
+      const tw = 0.35 + 0.65 * Math.abs(Math.sin(frame * 0.02 + i * 1.3));
+      ctx.globalAlpha = tw * (1 - sy / 120);
+      ctx.fillStyle = '#fff6e8';
+      ctx.beginPath(); ctx.arc(sx, sy, starRng() > 0.85 ? 1.5 : 0.9, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const moonX = 148;
+    const moonY = 58;
+    const moonGlow = ctx.createRadialGradient(moonX, moonY, 4, moonX, moonY, 30);
+    moonGlow.addColorStop(0, 'rgba(255, 246, 232, 0.35)');
+    moonGlow.addColorStop(1, 'rgba(255, 246, 232, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.beginPath(); ctx.arc(moonX, moonY, 30, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#f5ecd2';
+    ctx.beginPath(); ctx.arc(moonX, moonY, 11, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#241243';
+    ctx.beginPath(); ctx.arc(moonX + 5, moonY - 3, 9.5, 0, TAU); ctx.fill();
     // Soft cloud masses.
     const drift = Math.sin(frame * 0.004) * 4;
     for (const [cx, cy, w, tone] of [[112 + drift, 56, 76, '#8c4a5e'], [344, 40, 96, '#7c3f58'], [526, 68, 68, '#8c4a5e']]) {
@@ -270,46 +299,75 @@ function ridge(ctx, dark, light, points) {
 }
 
 function castleKeep(ctx, cx, baseY) {
-  // Castle keep silhouette: two towers with battlements, a
-  // central spire, lit windows and a hanging banner. The keep
-  // body sits on the near ridge line behind the terrace.
+  // Castle keep silhouette (V13, larger): four towers with
+  // battlements, a central spire with a flag, dense lit
+  // windows, side walls and a hanging banner. The keep body
+  // sits on the near ridge line behind the terrace.
   const dark = '#1c1440';
   const lit = '#45347e';
+  const win = '#ffb03a';
+  // Side curtain walls.
   ctx.fillStyle = dark;
-  ctx.fillRect(cx - 34, baseY, 68, 36);
+  ctx.fillRect(cx - 78, baseY + 16, 44, 20);
+  ctx.fillRect(cx + 34, baseY + 16, 44, 20);
   ctx.fillStyle = lit;
-  ctx.fillRect(cx - 34, baseY, 5, 36);
-  for (const tx of [cx - 40, cx + 28]) {
-    ctx.fillStyle = dark;
-    ctx.fillRect(tx, baseY - 22, 12, 58);
-    ctx.fillStyle = lit;
-    ctx.fillRect(tx, baseY - 22, 3, 58);
-    ctx.fillStyle = dark;
-    for (let i = 0; i < 3; i++) ctx.fillRect(tx + i * 5, baseY - 28, 3, 6);
-    ctx.fillStyle = '#ffb03a';
-    ctx.fillRect(tx + 4.5, baseY - 9, 3, 4);
-    ctx.fillRect(tx + 4.5, baseY + 7, 3, 4);
-  }
+  ctx.fillRect(cx - 78, baseY + 16, 44, 3);
+  ctx.fillRect(cx + 34, baseY + 16, 44, 3);
+  ctx.fillStyle = win;
+  for (const wx of [cx - 66, cx - 52, cx + 48, cx + 62]) ctx.fillRect(wx, baseY + 23, 3, 4);
+  // Main body.
   ctx.fillStyle = dark;
-  ctx.fillRect(cx - 9, baseY - 40, 18, 40);
+  ctx.fillRect(cx - 38, baseY - 4, 76, 40);
+  ctx.fillStyle = lit;
+  ctx.fillRect(cx - 38, baseY - 4, 5, 40);
+  ctx.fillStyle = dark;
+  for (let i = 0; i < 8; i++) ctx.fillRect(cx - 38 + i * 10, baseY - 10, 5, 6);
+  ctx.fillStyle = win;
+  for (const [wx, wy] of [[-26, 6], [-12, 6], [10, 6], [24, 6], [-19, 20], [17, 20]]) {
+    ctx.fillRect(cx + wx, baseY + wy, 4, 6);
+  }
+  // Four towers.
+  for (const [tx, th] of [[cx - 52, 34], [cx - 40, 26], [cx + 28, 26], [cx + 40, 34]]) {
+    ctx.fillStyle = dark;
+    ctx.fillRect(tx, baseY - th, 12, th + 36);
+    ctx.fillStyle = lit;
+    ctx.fillRect(tx, baseY - th, 3, th + 36);
+    ctx.fillStyle = dark;
+    for (let i = 0; i < 3; i++) ctx.fillRect(tx + i * 5, baseY - th - 6, 3, 6);
+    ctx.fillStyle = win;
+    ctx.fillRect(tx + 4.5, baseY - th + 12, 3, 4);
+    ctx.fillRect(tx + 4.5, baseY - th + 26, 3, 4);
+  }
+  // Central spire + flag.
+  ctx.fillStyle = dark;
+  ctx.fillRect(cx - 10, baseY - 46, 20, 46);
+  ctx.fillStyle = lit;
+  ctx.fillRect(cx - 10, baseY - 46, 4, 46);
+  ctx.fillStyle = dark;
   ctx.beginPath();
-  ctx.moveTo(cx - 13, baseY - 40);
-  ctx.lineTo(cx + 13, baseY - 40);
-  ctx.lineTo(cx, baseY - 62);
+  ctx.moveTo(cx - 15, baseY - 46);
+  ctx.lineTo(cx + 15, baseY - 46);
+  ctx.lineTo(cx, baseY - 72);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#ffd166';
-  ctx.beginPath(); ctx.arc(cx, baseY - 63, 2, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#ffb03a';
-  ctx.fillRect(cx - 3, baseY - 30, 6, 9);
-  ctx.fillRect(cx - 2, baseY + 12, 5, 12);
-  // Hanging banner.
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(cx, baseY - 72); ctx.lineTo(cx, baseY - 80); ctx.stroke();
   blob(ctx, [
-    { x: cx - 6, y: baseY + 4 }, { x: cx + 6, y: baseY + 4 }, { x: cx + 4, y: baseY + 18 },
-    { x: cx, y: baseY + 14 }, { x: cx - 4, y: baseY + 18 },
+    { x: cx, y: baseY - 80 }, { x: cx + 11, y: baseY - 78 }, { x: cx + 8, y: baseY - 74 }, { x: cx, y: baseY - 74 },
   ], '#8c2f22');
   ctx.fillStyle = '#ffd166';
-  ctx.beginPath(); ctx.arc(cx, baseY + 10, 1.8, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, baseY - 73, 2, 0, TAU); ctx.fill();
+  ctx.fillStyle = win;
+  ctx.fillRect(cx - 3, baseY - 34, 6, 10);
+  ctx.fillRect(cx - 2, baseY + 14, 5, 12);
+  // Hanging banner.
+  blob(ctx, [
+    { x: cx - 7, y: baseY + 2 }, { x: cx + 7, y: baseY + 2 }, { x: cx + 5, y: baseY + 20 },
+    { x: cx, y: baseY + 15 }, { x: cx - 5, y: baseY + 20 },
+  ], '#8c2f22');
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath(); ctx.arc(cx, baseY + 9, 2, 0, TAU); ctx.fill();
 }
 
 function tree(ctx, x, height, dir) {
@@ -346,31 +404,52 @@ function terrace(ctx, stage, frame) {
   ctx.fillRect(0, topY + 18, LOW_W, 1.5);
   ctx.fillRect(0, topY + 38, LOW_W, 1.5);
   for (const person of stage.crowd) {
-    const rowY = topY + 8 + person.row * 18;
+    // V13 crowd: bigger figures, scale grows toward the front
+    // row, varied heights, hats, and more raised arms.
+    const rowScale = [0.85, 1, 1.2][person.row] * person.tall;
+    const rowY = topY + 6 + person.row * 18;
     const bob = Math.sin(frame * 0.07 + person.bob) > 0.4 ? -1.5 : 0;
     const skin = SKINS[person.skin];
     const shirt = SHIRTS[person.shirt];
-    // Rounded shoulders + head, tournament crowd.
+    const px = person.x;
+    const py = rowY + bob;
+    const sw = 7.5 * rowScale;
+    const headR = 4.2 * rowScale;
+    // Rounded shoulders + torso.
     ctx.fillStyle = shirt;
     ctx.beginPath();
-    ctx.ellipse(person.x, rowY + bob + 12, 6.5, 5, 0, Math.PI, TAU);
+    ctx.ellipse(px, py + 13 * rowScale, sw, 5.5 * rowScale, 0, Math.PI, TAU);
     ctx.fill();
-    ctx.fillRect(person.x - 6.5, rowY + bob + 12, 13, 4);
+    ctx.fillRect(px - sw, py + 13 * rowScale, sw * 2, 5 * rowScale);
+    // Head + hair cap or hat.
     ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.arc(person.x, rowY + bob + 3, 3.6, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py + 4 * rowScale, headR, 0, TAU); ctx.fill();
+    if (person.hat >= 0) {
+      ctx.fillStyle = HATS[person.hat];
+      ctx.beginPath(); ctx.ellipse(px, py + 1.5 * rowScale, headR * 1.25, headR * 0.32, 0, 0, TAU); ctx.fill();
+      ctx.fillRect(px - headR * 0.55, py - headR * 0.75, headR * 1.1, headR * 0.75);
+    } else {
+      ctx.fillStyle = '#241414';
+      ctx.beginPath(); ctx.arc(px, py + 2.4 * rowScale, headR, Math.PI, TAU); ctx.fill();
+    }
     ctx.fillStyle = '#241414';
-    ctx.beginPath(); ctx.arc(person.x, rowY + bob + 1.6, 3.6, Math.PI, TAU); ctx.fill();
-    ctx.fillRect(person.x - 1.8, rowY + bob + 3, 1, 1);
-    ctx.fillRect(person.x + 0.8, rowY + bob + 3, 1, 1);
-    if (person.tone > 0.82) {
-      const lift = Math.sin(frame * 0.11 + person.bob) > 0 ? -2 : 0;
+    ctx.fillRect(px - headR * 0.5, py + 4 * rowScale, 1.1, 1.1);
+    ctx.fillRect(px + headR * 0.25, py + 4 * rowScale, 1.1, 1.1);
+    if (person.tone > 0.72) {
+      const lift = Math.sin(frame * 0.11 + person.bob) > 0 ? -2.5 : 0;
       ctx.strokeStyle = skin;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(person.x + 4, rowY + bob + 8);
-      ctx.lineTo(person.x + 8, rowY + bob - 3 + lift);
+      ctx.moveTo(px + sw * 0.7, py + 9 * rowScale);
+      ctx.lineTo(px + sw * 1.35, py - 3 * rowScale + lift);
       ctx.stroke();
+      if (person.tone > 0.88) {
+        ctx.beginPath();
+        ctx.moveTo(px - sw * 0.7, py + 9 * rowScale);
+        ctx.lineTo(px - sw * 1.3, py - 2 * rowScale - lift);
+        ctx.stroke();
+      }
     }
   }
   // Fence posts planted at the floor.
@@ -461,26 +540,54 @@ function floor(ctx, stage) {
   ctx.lineTo(LOW_W / 2 - 34, GY + 40);
   ctx.closePath();
   ctx.fill();
-  // Arcane rune circle etched in the arena floor, softly lit.
+  // Arcane rune circle etched in the arena floor (V13, larger,
+  // with an inner triangle and tick marks), softly lit.
+  const runeGlow = ctx.createRadialGradient(LOW_W / 2, GY + 10, 6, LOW_W / 2, GY + 10, 120);
+  runeGlow.addColorStop(0, 'rgba(255, 209, 102, 0.16)');
+  runeGlow.addColorStop(1, 'rgba(255, 209, 102, 0)');
+  ctx.fillStyle = runeGlow;
+  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 10, 120, 16, 0, 0, TAU); ctx.fill();
   ctx.strokeStyle = '#8a6b2e';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 8, 66, 6, 0, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 10, 104, 10, 0, 0, TAU); ctx.stroke();
   ctx.strokeStyle = '#5e4a9e';
-  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 8, 48, 4, 0, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 10, 80, 7.5, 0, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = '#8a6b2e';
+  ctx.beginPath();
+  for (let i = 0; i <= 3; i++) {
+    const a = -Math.PI / 2 + (i / 3) * TAU;
+    const tx = LOW_W / 2 + Math.cos(a) * 80;
+    const ty = GY + 10 + Math.sin(a) * 7.5;
+    if (i === 0) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
+  }
+  ctx.stroke();
   ctx.fillStyle = 'rgba(107, 83, 34, 0.7)';
-  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 8, 24, 2, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(LOW_W / 2, GY + 10, 34, 3, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = '#ffd166';
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
     ctx.beginPath();
-    ctx.arc(LOW_W / 2 + Math.cos(a) * 56, GY + 8 + Math.sin(a) * 5, 1.4, 0, TAU);
+    ctx.arc(LOW_W / 2 + Math.cos(a) * 92, GY + 10 + Math.sin(a) * 8.5, 1.5, 0, TAU);
     ctx.fill();
   }
-  // Floor tiles with cracks.
+  // Stone tile grid with perspective rows and lit top edges,
+  // plus cracked accent tiles (V13).
+  for (const [rowY, rowH, inset] of [[GY + 20, 13, 0.9], [GY + 33, 17, 0.94], [GY + 50, 22, 0.98]]) {
+    ctx.strokeStyle = '#2c1c44';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 12; i++) {
+      const bx = (LOW_W / 12) * i;
+      const tx = LOW_W / 2 + (bx - LOW_W / 2) * inset;
+      ctx.beginPath(); ctx.moveTo(tx, rowY); ctx.lineTo(bx, rowY + rowH); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(0, rowY + rowH); ctx.lineTo(LOW_W, rowY + rowH); ctx.stroke();
+    ctx.strokeStyle = 'rgba(122, 104, 200, 0.35)';
+    ctx.beginPath(); ctx.moveTo(0, rowY + 1); ctx.lineTo(LOW_W, rowY + 1); ctx.stroke();
+  }
   ctx.strokeStyle = '#2c1c44';
   ctx.lineWidth = 1;
   for (const tile of stage.tiles) {
-    ctx.strokeRect(tile.x, GY + 22, tile.w, 20);
     if (tile.crack) {
       ctx.beginPath();
       ctx.moveTo(tile.x + 6, GY + 26);

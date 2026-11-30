@@ -1,5 +1,8 @@
-// All drawing, whole-figure edition (V9, from
-// RESEARCH_FIGHTING_V9_WHOLE). The stage, projectiles and sparks
+// All drawing, whole-figure edition (V13 HUD polish, from
+// RESEARCH_FIGHTING_V13: name backing plates, gold diamond end
+// caps on the health bars, a larger double-ring timer plate,
+// thicker segmented meters, chamfered portrait frames, bigger
+// HUD text for 390px readability). The stage, projectiles and sparks
 // are drawn as true pixels into a 640x360 buffer, upscaled x2
 // nearest to 1280x720, with six parallax depth layers and
 // atmospheric haze. Fighters are drawn at FULL resolution as
@@ -356,13 +359,32 @@ export function createRenderer(canvas) {
       ctx.drawImage(portraitCache.get(key), x, y, size, size);
     }
     ctx.restore();
-    // V10 polish: double gold frame.
+    // V13: chamfered double gold frame (cut corners).
+    const cham = 12;
+    const chamferPath = (inset) => {
+      const x0 = x + inset;
+      const y0 = y + inset;
+      const s = size - inset * 2;
+      const c = cham - inset * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x0 + c, y0);
+      ctx.lineTo(x0 + s - c, y0);
+      ctx.lineTo(x0 + s, y0 + c);
+      ctx.lineTo(x0 + s, y0 + s - c);
+      ctx.lineTo(x0 + s - c, y0 + s);
+      ctx.lineTo(x0 + c, y0 + s);
+      ctx.lineTo(x0, y0 + s - c);
+      ctx.lineTo(x0, y0 + c);
+      ctx.closePath();
+    };
     ctx.strokeStyle = f.def.colors.trim;
     ctx.lineWidth = 3;
-    ctx.strokeRect(x, y, size, size);
+    chamferPath(0);
+    ctx.stroke();
     ctx.strokeStyle = 'rgba(255, 246, 232, 0.35)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 4, y + 4, size - 8, size - 8);
+    chamferPath(4);
+    ctx.stroke();
   }
 
 
@@ -377,10 +399,10 @@ export function createRenderer(canvas) {
     // with gold frame at top centre, ROUND label above the
     // number, win pips below.
     const tcx = FIELD.width / 2;
-    const tw = 128;
-    const th = 96;
+    const tw = 144;
+    const th = 104;
     const tx = tcx - tw / 2;
-    const ty = 8;
+    const ty = 6;
     const plate = [[tx + 14, ty], [tx + tw - 14, ty], [tx + tw, ty + th - 18], [tx + tw - 14, ty + th], [tx + 14, ty + th], [tx, ty + th - 18]];
     const traceP = (pts, off) => {
       ctx.beginPath();
@@ -399,20 +421,25 @@ export function createRenderer(canvas) {
     ctx.fill();
     ctx.restore();
     ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3.5;
     traceP(plate, 0);
+    ctx.stroke();
+    // Double gold ring inside the plate (V13).
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.7)';
+    ctx.lineWidth = 2;
+    traceP(plate.map(([px, py]) => [tcx + (px - tcx) * 0.9, ty + th / 2 + (py - ty - th / 2) * 0.86]), 0);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(255, 246, 232, 0.3)';
     ctx.lineWidth = 1;
-    traceP(plate.map(([px, py]) => [tcx + (px - tcx) * 0.88, ty + th / 2 + (py - ty - th / 2) * 0.82]), 0);
+    traceP(plate.map(([px, py]) => [tcx + (px - tcx) * 0.8, ty + th / 2 + (py - ty - th / 2) * 0.74]), 0);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `bold 13px ${FONT_UI}`;
+    ctx.font = `bold 15px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`ROUND ${game.round}`, tcx, ty + 24);
-    ctx.font = `bold 56px ${FONT}`;
+    ctx.fillText(`ROUND ${game.round}`, tcx, ty + 27);
+    ctx.font = `bold 62px ${FONT}`;
     ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
-    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, ty + 78);
+    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, ty + 86);
     ctx.textAlign = 'left';
 
     comboCounter(a, 36, 236, false);
@@ -481,6 +508,28 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 3;
     trace(framePts);
     ctx.stroke();
+    // Gold diamond end cap at the inner tip of the bar (V13).
+    const capX = flip ? barX - skew / 2 : barX + barW - skew / 2;
+    const capY = y + barH / 2;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(capX, capY - 11);
+    ctx.lineTo(capX + 11, capY);
+    ctx.lineTo(capX, capY + 11);
+    ctx.lineTo(capX - 11, capY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#8a6a2a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff3c4';
+    ctx.beginPath();
+    ctx.moveTo(capX, capY - 5);
+    ctx.lineTo(capX + 5, capY);
+    ctx.lineTo(capX, capY + 5);
+    ctx.lineTo(capX - 5, capY);
+    ctx.closePath();
+    ctx.fill();
     // Charge gauge: thin secondary bar under health (SF6 drive
     // gauge style) showing special meter fill.
     const gaugeY = y + barH + 6;
@@ -498,15 +547,31 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = STAGE_COLORS.panelEdge;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(barX, gaugeY, barW, gaugeH);
-    ctx.font = `26px ${FONT_SCRIPT}`;
+    // Name backing plate (V13): dark angled plate behind the
+    // script name so it stays readable over the stage.
+    ctx.font = `30px ${FONT_SCRIPT}`;
+    const nameW = ctx.measureText(f.def.name).width;
+    const plateX = flip ? x + w - port - 8 - nameW - 18 : x + port + 8 - 10;
+    const plateY = y + barH + 14;
+    ctx.fillStyle = 'rgba(8, 4, 18, 0.78)';
+    ctx.beginPath();
+    ctx.moveTo(plateX + 10, plateY);
+    ctx.lineTo(plateX + nameW + 28, plateY);
+    ctx.lineTo(plateX + nameW + 18, plateY + 36);
+    ctx.lineTo(plateX, plateY + 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
     ctx.fillStyle = STAGE_COLORS.text;
     ctx.strokeStyle = 'rgba(10,6,20,0.85)';
     ctx.lineWidth = 4;
     ctx.textAlign = flip ? 'right' : 'left';
     const nameX = flip ? x + w - port - 8 : x + port + 8;
-    ctx.strokeText(f.def.name, nameX, y + barH + 40);
-    ctx.fillText(f.def.name, nameX, y + barH + 40);
-    ctx.font = `bold 17px ${FONT_UI}`;
+    ctx.strokeText(f.def.name, nameX, y + barH + 42);
+    ctx.fillText(f.def.name, nameX, y + barH + 42);
+    ctx.font = `bold 20px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
     ctx.textAlign = flip ? 'left' : 'right';
     const hpX = flip ? x + 4 : x + w - 4;
@@ -532,7 +597,7 @@ export function createRenderer(canvas) {
 
   function meterBar(f, x, y, w, flip, frame) {
     const frac = Math.max(0, Math.min(1, f.meter / ROUND.maxMeter));
-    const barH = 24;
+    const barH = 28;
     const ready = f.meter >= ROUND.specialCost;
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
     ctx.fillRect(x - 1, y - 1, w + 6, barH + 6);
@@ -571,9 +636,9 @@ export function createRenderer(canvas) {
     // Circular gauge at the outer end (SFIV pattern, upgraded):
     // gold ring, arc fill for meter, stock number in the middle.
     const stocks = Math.floor(f.meter / ROUND.specialCost);
-    const gx = flip ? x - 34 : x + w + 34;
+    const gx = flip ? x - 38 : x + w + 38;
     const gy = y + barH / 2;
-    const gr = 26;
+    const gr = 30;
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
     ctx.beginPath(); ctx.arc(gx + 3, gy + 3, gr + 4, 0, TAU); ctx.fill();
     ctx.fillStyle = STAGE_COLORS.meterBack;
@@ -587,12 +652,12 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 7;
     ctx.beginPath(); ctx.arc(gx, gy, gr - 4, -Math.PI / 2, -Math.PI / 2 + TAU * frac); ctx.stroke();
     ctx.restore();
-    ctx.font = `bold 26px ${FONT}`;
+    ctx.font = `bold 30px ${FONT}`;
     ctx.fillStyle = ready ? '#ffe66d' : STAGE_COLORS.text;
     ctx.textAlign = 'center';
-    ctx.fillText(String(stocks), gx, gy + 9);
+    ctx.fillText(String(stocks), gx, gy + 10);
     ctx.textAlign = 'left';
-    ctx.font = `bold 13px ${FONT_UI}`;
+    ctx.font = `bold 15px ${FONT_UI}`;
     ctx.textAlign = flip ? 'right' : 'left';
     ctx.fillText(`SPECIAL ${Math.floor(f.meter)}%${ready ? ' READY' : ''}`, flip ? x + w : x, y - 8);
     ctx.textAlign = 'left';
@@ -604,8 +669,19 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(pop, pop);
+    // Ink slash backing behind the counter (V13).
+    ctx.fillStyle = 'rgba(5, 2, 10, 0.75)';
+    ctx.beginPath();
+    const bw = 230;
+    const bx0 = flip ? -bw : -10;
+    ctx.moveTo(bx0 + 14, -46);
+    ctx.lineTo(bx0 + bw, -40);
+    ctx.lineTo(bx0 + bw - 14, 12);
+    ctx.lineTo(bx0, 8);
+    ctx.closePath();
+    ctx.fill();
     ctx.textAlign = flip ? 'right' : 'left';
-    ctx.font = `bold 56px ${FONT}`;
+    ctx.font = `bold 58px ${FONT}`;
     ctx.strokeStyle = 'rgba(12,6,20,0.92)';
     ctx.lineWidth = 8;
     ctx.lineJoin = 'round';
