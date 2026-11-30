@@ -127,9 +127,11 @@ function currentPose(f) {
 // facing, y down, ground at y=0, up is negative.
 function solveRig(f, p) {
   const bulky = f.def.build === 'short';
+  // V16 proportions (from RESEARCH_FIGHTING_V16, KOF XIII):
+  // sharper adult read, smaller heads, longer torso and legs.
   const seg = bulky
-    ? { thigh: 52, shin: 48, upperArm: 58, foreArm: 50, torso: 100, headR: 40, chestHalf: 58, waistHalf: 44 }
-    : { thigh: 88, shin: 84, upperArm: 68, foreArm: 60, torso: 152, headR: 30, chestHalf: 32, waistHalf: 22 };
+    ? { thigh: 56, shin: 52, upperArm: 60, foreArm: 52, torso: 104, headR: 38, chestHalf: 58, waistHalf: 44 }
+    : { thigh: 92, shin: 88, upperArm: 70, foreArm: 62, torso: 158, headR: 28, chestHalf: 32, waistHalf: 22 };
   const pelvis = { x: p.pelvis[0] * 1.55, y: -p.pelvis[1] * 1.55 };
   const leanDir = { x: Math.sin(p.lean), y: -Math.cos(p.lean) };
   const chest = { x: pelvis.x + leanDir.x * seg.torso, y: pelvis.y + leanDir.y * seg.torso };
@@ -434,12 +436,19 @@ export function createRenderer(canvas) {
     traceP(plate.map(([px, py]) => [tcx + (px - tcx) * 0.8, ty + th / 2 + (py - ty - th / 2) * 0.74]), 0);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `bold 15px ${FONT_UI}`;
+    // V16: text shadow so timer digits stay readable at 390px.
+    ctx.shadowColor = 'rgba(10, 4, 24, 0.9)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 2;
+    ctx.font = `bold 16px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
     ctx.fillText(`ROUND ${game.round}`, tcx, ty + 27);
     ctx.font = `bold 68px ${FONT}`;
     ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
     ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, ty + 86);
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.textAlign = 'left';
 
     comboCounter(a, 36, 236, false);

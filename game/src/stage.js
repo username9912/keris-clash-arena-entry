@@ -257,16 +257,24 @@ export function drawStage(ctx, stage, frame, camX = LOW_W / 2) {
 
   // V14: foreground silhouette pillars framing the arena (grounded
   // on the terrace line) + soft moonlight ray from upper left.
-  ctx.fillStyle = 'rgba(240, 236, 210, 0.05)';
+  // V16: stronger single-direction moonlight + darker pillars
+  // with a moonlit inner edge, three clear depth zones.
+  ctx.fillStyle = 'rgba(240, 236, 210, 0.09)';
   ctx.beginPath();
   ctx.moveTo(120, 40); ctx.lineTo(230, 40); ctx.lineTo(430, GY); ctx.lineTo(300, GY);
   ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(240, 236, 210, 0.05)';
+  ctx.beginPath();
+  ctx.moveTo(250, 40); ctx.lineTo(310, 40); ctx.lineTo(520, GY); ctx.lineTo(440, GY);
+  ctx.closePath(); ctx.fill();
   for (const px of [10, LOW_W - 26]) {
-    ctx.fillStyle = '#170c2c';
+    ctx.fillStyle = '#120822';
     ctx.fillRect(px, 96, 16, GY - 96);
+    ctx.fillStyle = '#2c1a52';
+    ctx.fillRect(px + (px < LOW_W / 2 ? 12 : 0), 96, 3, GY - 96);
     ctx.fillStyle = '#241445';
     ctx.fillRect(px + 3, 96, 4, GY - 96);
-    ctx.fillStyle = '#170c2c';
+    ctx.fillStyle = '#120822';
     ctx.fillRect(px - 3, 88, 22, 10);
     ctx.fillRect(px - 3, GY - 6, 22, 8);
   }
@@ -429,6 +437,9 @@ function terrace(ctx, stage, frame) {
     const shirt = SHIRTS[person.shirt];
     const px = person.x;
     const py = rowY + bob;
+    // V16: back rows fade so the crowd reads as texture and
+    // never fights the fighters for contrast.
+    ctx.globalAlpha = [0.7, 0.87, 1][person.row];
     const sw = 7.5 * rowScale;
     const headR = 4.2 * rowScale;
     // Rounded shoulders + torso.
@@ -468,6 +479,7 @@ function terrace(ctx, stage, frame) {
       }
     }
   }
+  ctx.globalAlpha = 1;
   // Fence posts planted at the floor.
   ctx.fillStyle = C.fence;
   ctx.fillRect(0, GY - 22, LOW_W, 3);

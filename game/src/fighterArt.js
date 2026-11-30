@@ -1,4 +1,9 @@
-// Hand-drawn cel fighter art (V13, from RESEARCH_FIGHTING_V13).
+// Hand-drawn cel fighter art (V16, from RESEARCH_FIGHTING_V16).
+// V16 keeps every V15 fix (true side-profile single-eye faces,
+// unified socket weapons that never clip, one-mass bent limbs)
+// and sharpens the class: adult proportions from solveRig,
+// tapered sleeves that follow the arm instead of a bulky block,
+// jaw and cheek detail on the profile faces, richer trim.
 // Both fighters are drawn 100 percent in code as hand-drawn cel
 // sprites in the KOF XIII / Guilty Gear XX / SFIII tradition:
 // every body mass is an anatomical bezier shape filled with hard
@@ -201,9 +206,10 @@ function drawWizard(ctx, f, rig) {
   bentLimb(ctx, legB.hip, legB.knee, legB.ank, 16, 12, 8.5, ramp.pants, { base: 1, shadow: 0, light: 2 });
   boot(ctx, legB.ank, ramp.wood);
 
-  // Back sleeve: ONE bell-sleeve mass shoulder to wrist (V15),
-  // skin shows only as the fist. No elbow seam.
-  bentLimb(ctx, armB.sh, armB.el, armB.wr, 27, 33, 26, main, { base: 1, shadow: 0, light: 2 });
+  // Back sleeve: ONE tapered sleeve mass shoulder to wrist
+  // (V15 one-mass, V16 tapered so it follows the arm and never
+  // reads as a bulky block). Skin shows only as the fist.
+  bentLimb(ctx, armB.sh, armB.el, armB.wr, 22, 25, 19, main, { base: 1, shadow: 0, light: 2 });
   fist(ctx, armB.wr, skin, 0.9);
 
   // Robe: ONE flowing mass, shoulders to a wavy hem, with a
@@ -333,14 +339,22 @@ function drawWizard(ctx, f, rig) {
     { x: pelvis.x - robeW - 14 + sway, y: hemY + 2 },
   ], RIM, 3.2, 0.85);
 
-  // Front arm: ONE bell-sleeve mass shoulder to wrist (V15),
+  // Front arm: ONE tapered sleeve mass shoulder to wrist (V15
+  // one-mass, V16 taper + elbow fold lines so the ult pose
+  // sleeve follows the arm instead of a horizontal block),
   // gold cuff band near the wrist, staff through the fist.
-  bentLimb(ctx, armF.sh, armF.el, armF.wr, 29, 36, 27, main, { base: 3, shadow: 2, light: 4 });
+  bentLimb(ctx, armF.sh, armF.el, armF.wr, 24, 28, 20, main, { base: 3, shadow: 2, light: 4 });
+  const sleeveFold = (t, off) => ({
+    x: lerp(lerp(armF.sh.x, armF.el.x, t), lerp(armF.el.x, armF.wr.x, t), t),
+    y: lerp(lerp(armF.sh.y, armF.el.y, t), lerp(armF.el.y, armF.wr.y, t), t) + off,
+  });
+  line(ctx, [sleeveFold(0.42, -6), sleeveFold(0.55, 2), sleeveFold(0.68, -4)], main[1], 3, 0.6);
+  line(ctx, [sleeveFold(0.46, 4), sleeveFold(0.6, 10), sleeveFold(0.74, 4)], main[5], 2.2, 0.55);
   const cuffDir = Math.atan2(armF.wr.y - armF.el.y, armF.wr.x - armF.el.x);
   const cuffC = { x: lerp(armF.el.x, armF.wr.x, 0.78), y: lerp(armF.el.y, armF.wr.y, 0.78) };
   line(ctx, [
-    { x: cuffC.x + Math.sin(cuffDir) * 26, y: cuffC.y - Math.cos(cuffDir) * 26 },
-    { x: cuffC.x - Math.sin(cuffDir) * 26, y: cuffC.y + Math.cos(cuffDir) * 26 },
+    { x: cuffC.x + Math.sin(cuffDir) * 19, y: cuffC.y - Math.cos(cuffDir) * 19 },
+    { x: cuffC.x - Math.sin(cuffDir) * 19, y: cuffC.y + Math.cos(cuffDir) * 19 },
   ], c.trim, 5);
   drawStaff(ctx, f, armF.wr, armF.a2);
   fist(ctx, armF.wr, skin, 1);
@@ -373,6 +387,15 @@ function drawWizardHead(ctx, f, head, skin, hair, main, c) {
     { x: x + r * 0.3, y: y + r * 0.16 }, { x: x + r * 0.62, y: y + r * 0.22 },
     { x: x + r * 0.5, y: y + r * 0.48 }, { x: x + r * 0.28, y: y + r * 0.4 },
   ], skin, { base: 2, shadow: 1, light: 3, outline: false });
+  // V16: jaw line + cheekbone highlight so the profile face
+  // has structure, not a flat oval.
+  line(ctx, [
+    { x: x - r * 0.18, y: y + r * 0.62 }, { x: x + r * 0.3, y: y + r * 0.82 },
+    { x: x + r * 0.62, y: y + r * 0.86 },
+  ], skin[1], 2.4, 0.8);
+  line(ctx, [
+    { x: x + r * 0.34, y: y + r * 0.1 }, { x: x + r * 0.6, y: y + r * 0.16 },
+  ], skin[5], 2.2, 0.7);
   // THE eye: single, forward, under the brow.
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.ellipse(x + r * 0.42, y - r * 0.06, r * 0.17, r * 0.12, 0, 0, TAU); ctx.fill();
@@ -703,6 +726,14 @@ function drawDwarfHead(ctx, f, head, skin, hair, metal, c) {
   // Nose bridge + mouth under the nose, above the beard.
   line(ctx, [{ x: x + r * 0.88, y: y - r * 0.06 }, { x: x + r * 1.08, y: y + r * 0.16 }], skin[1], 2.8);
   line(ctx, [{ x: x + r * 0.68, y: y + r * 0.62 }, { x: x + r * 0.9, y: y + r * 0.6 }], skin[1], 2.8);
+  // V16: heavy jaw shadow + cheekbone highlight for structure.
+  cel(ctx, [
+    { x: x - r * 0.1, y: y + r * 0.55 }, { x: x + r * 0.55, y: y + r * 0.62 },
+    { x: x + r * 0.62, y: y + r * 0.92 }, { x: x + r * 0.05, y: y + r * 0.98 },
+  ], skin, { base: 2, shadow: 1, light: 3, outline: false });
+  line(ctx, [
+    { x: x + r * 0.38, y: y + r * 0.12 }, { x: x + r * 0.66, y: y + r * 0.18 },
+  ], skin[5], 2.4, 0.7);
   // Helm: steel dome + brim band + nose guard on the nose.
   cel(ctx, [
     { x: x - r * 1.0, y: y - r * 0.3 }, { x: x - r * 0.6, y: y - r * 1.0 },
