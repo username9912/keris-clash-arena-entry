@@ -11,7 +11,7 @@
 // atmospheric haze on the far ones. HUD, text and banners draw
 // at full resolution after the upscale (sleek angled bars,
 // diamond timer) so they stay readable when the cover shrinks.
-import { FIELD, FONT, FONT_UI, ROUND, STAGE_COLORS } from './config.js';
+import { FIELD, FONT, FONT_SCRIPT, FONT_UI, ROUND, STAGE_COLORS } from './config.js';
 import { STATE } from './fighters.js';
 import { MOVESETS, moveTotalFrames } from './moves.js';
 import { drawStage } from './stage.js';
@@ -74,6 +74,7 @@ function movePosePair(move) {
     case 'sweep': return [POSES.sweepWind, POSES.sweepHit];
     case 'jumpAtk': return [POSES.jump, POSES.jumpAtkHit];
     case 'special': return [POSES.specialWind, POSES.specialHit];
+    case 'ult': return [POSES.heavyWind, POSES.heavyHit];
     case 'grab': return [POSES.grabWind, POSES.grabHit];
     default: return [POSES.strikeWind, POSES.strikeHit];
   }
@@ -121,10 +122,10 @@ function currentPose(f) {
 // integer joints for pixel drawing. Local space: x toward
 // facing, y down, ground at y=0, up is negative.
 function solveRig(f, p) {
-  const bulky = f.def.build === 'bulky';
+  const bulky = f.def.build === 'short';
   const seg = bulky
-    ? { thigh: 76, shin: 72, upperArm: 66, foreArm: 58, torso: 128, headR: 40, chestHalf: 50, waistHalf: 38 }
-    : { thigh: 72, shin: 68, upperArm: 62, foreArm: 54, torso: 120, headR: 36, chestHalf: 40, waistHalf: 30 };
+    ? { thigh: 48, shin: 44, upperArm: 58, foreArm: 50, torso: 96, headR: 44, chestHalf: 62, waistHalf: 48 }
+    : { thigh: 80, shin: 76, upperArm: 66, foreArm: 58, torso: 140, headR: 34, chestHalf: 36, waistHalf: 26 };
   const pelvis = { x: p.pelvis[0] * 1.55, y: -p.pelvis[1] * 1.55 };
   const leanDir = { x: Math.sin(p.lean), y: -Math.cos(p.lean) };
   const chest = { x: pelvis.x + leanDir.x * seg.torso, y: pelvis.y + leanDir.y * seg.torso };
@@ -474,6 +475,29 @@ export function createRenderer(canvas) {
       P.line(chestW.x, plateTop + 1, midX, plateBot - 1, metal[3]);
       P.line(chestW.x - dir * 8, plateTop + 6, chestW.x - dir * 3, plateTop + 9, metal[3]);
       P.line(chestW.x + dir * 8, plateTop + 6, chestW.x + dir * 3, plateTop + 9, metal[5]);
+      // Red clan rune on the chest plate.
+      P.line(chestW.x - dir * 4, plateTop + 10, chestW.x + dir * 4, plateTop + 10, c.accent);
+      P.line(chestW.x, plateTop + 8, chestW.x, plateTop + 14, c.accent);
+      P.px(chestW.x, plateTop + 11, c.accent);
+      // Long braided beard flowing over the plate to the belt.
+      const bTop = chestW.y - 14;
+      const bBot = pelvisW.y - 2;
+      const beardPts = [
+        [chestW.x - dir * 12, bTop], [chestW.x + dir * 12, bTop],
+        [chestW.x + dir * 8, bBot], [chestW.x, bBot + 8], [chestW.x - dir * 8, bBot],
+      ];
+      P.poly(beardPts, ramp.hair[2]);
+      P.poly([
+        [chestW.x, bTop], beardPts[1], beardPts[2], beardPts[3],
+      ], ramp.hair[3]);
+      P.polyOutline(beardPts, ramp.hair[0]);
+      for (let i = 0; i < 4; i++) {
+        const by = Math.round(lerp(bTop + 8, bBot - 4, i / 3));
+        P.line(chestW.x - dir * 7, by, chestW.x + dir * 7, by + 3, ramp.hair[1]);
+        P.line(chestW.x - dir * 7, by + 3, chestW.x + dir * 7, by, ramp.hair[4]);
+      }
+      P.rect(chestW.x - 2, bBot - 2, 5, 4, metal[3]);
+      P.px(chestW.x, bBot, metal[5]);
       for (let i = 0; i < 3; i++) {
         const k0 = 0.44 + i * 0.17;
         const k1 = k0 + 0.165;
@@ -486,7 +510,7 @@ export function createRenderer(canvas) {
         P.poly([
           [cx0 - dir * w0, cy0], [cx0 + dir * w0, cy0],
           [cx1 + dir * w1, cy1], [cx1 - dir * w1, cy1],
-        ], metal[2]);
+        ], i % 2 ? metal[1] : metal[2]);
         P.line(cx0 - dir * (w0 - 1), cy0 + 1, cx0 + dir * (w0 - 1), cy0 + 1, i === 1 ? c.trim : metal[3]);
         P.line(cx1 - dir * (w1 - 1), cy1 - 1, cx1 + dir * (w1 - 1), cy1 - 1, metal[1]);
       }
@@ -503,37 +527,48 @@ export function createRenderer(canvas) {
         P.line(tx - 3 + sway, pelvisW.y + 11, tx + 3 + sway, pelvisW.y + 11, c.trim);
       }
     } else {
-      // Open vest over a skin chest, wide diagonal sash with
-      // folds, sarong skirt flaring to a gold hem.
-      const chestMidY = Math.round(lerp(chestW.y, pelvisW.y, 0.30));
-      P.poly([
-        [chestW.x - dir * 5, chestW.y + 2], [chestW.x + dir * 5, chestW.y + 2],
-        [chestW.x + dir * 1, chestMidY],
-      ], skin[3]);
-      P.line(chestW.x - dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[1]);
-      P.line(chestW.x + dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[1]);
-      P.px(chestW.x + dir * 2, chestW.y + 6, skin[5]);
-      // Sash: diagonal band across the torso.
-      const sTop = { x: chestW.x - dir * (cwT - 2), y: chestW.y + 6 };
-      const sBot = { x: pelvisW.x + dir * (pw - 2), y: pelvisW.y - 4 };
-      segPart(sTop, sBot, 0, 1, 4, 4, light[3]);
-      segPart(sTop, sBot, 0, 1, 2, 2, light[4], false);
-      segPart(sTop, sBot, 0.3, 0.36, 4, 4, light[1], false);
-      segPart(sTop, sBot, 0.62, 0.68, 4, 4, light[1], false);
-      // Sarong skirt.
-      const hemY = pelvisW.y + 14;
-      const sarong = [
-        [pelvisW.x - pw, pelvisW.y], [pelvisW.x + pw, pelvisW.y],
-        [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
+      // Wizard robe: gold-trim V collar over the chest, long
+      // beard flowing over the robe front, wide robe skirt
+      // flaring to the ankles with fold lines and a gold hem.
+      const chestMidY = Math.round(lerp(chestW.y, pelvisW.y, 0.34));
+      P.line(chestW.x - dir * 9, chestW.y + 1, chestW.x + dir * 1, chestMidY, c.trim);
+      P.line(chestW.x + dir * 9, chestW.y + 1, chestW.x + dir * 1, chestMidY, c.trim);
+      P.line(chestW.x - dir * 7, chestW.y + 3, chestW.x + dir * 1, chestMidY - 2, light[3]);
+      P.line(chestW.x + dir * 7, chestW.y + 3, chestW.x + dir * 1, chestMidY - 2, light[3]);
+      // Long grey beard over the chest, tapering to a point.
+      const beardPts = [
+        [chestW.x - dir * 10, chestW.y - 16], [chestW.x + dir * 10, chestW.y - 16],
+        [chestW.x + dir * 7, chestMidY + 6], [chestW.x + dir * 1, chestMidY + 16],
+        [chestW.x - dir * 6, chestMidY + 6],
       ];
-      P.poly(sarong, light[2]);
+      P.poly(beardPts, ramp.hair[3]);
       P.poly([
-        [pelvisW.x, pelvisW.y], sarong[1], sarong[2], [pelvisW.x + sway, hemY],
-      ], light[3]);
-      P.polyOutline(sarong, OUT);
-      for (const fx of [-7, -2, 3, 8]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 2, light[1]);
-      P.line(pelvisW.x - pw - 1 + sway, hemY - 2, pelvisW.x + pw + 1 + sway, hemY - 2, c.trim);
-      P.rect(pelvisW.x - pw - 2, pelvisW.y - 1, (pw + 2) * 2, 3, c.trim);
+        [chestW.x, chestW.y - 16], beardPts[1], beardPts[2], beardPts[3],
+      ], ramp.hair[4]);
+      P.polyOutline(beardPts, ramp.hair[1]);
+      P.line(chestW.x - dir * 4, chestW.y - 10, chestW.x - dir * 2, chestMidY + 8, ramp.hair[2]);
+      P.line(chestW.x + dir * 4, chestW.y - 10, chestW.x + dir * 2, chestMidY + 8, ramp.hair[2]);
+      P.px(chestW.x + dir * 1, chestMidY + 14, ramp.hair[5]);
+      // Robe skirt to the ankles.
+      const hemY = Math.round(lerp(pelvisW.y, feetY, 0.78));
+      const robe = [
+        [pelvisW.x - pw, pelvisW.y], [pelvisW.x + pw, pelvisW.y],
+        [pelvisW.x + pw + 7 + sway, hemY], [pelvisW.x - pw - 7 + sway, hemY],
+      ];
+      P.poly(robe, main[2]);
+      P.poly([
+        [pelvisW.x, pelvisW.y], robe[1], robe[2], [pelvisW.x + sway, hemY],
+      ], main[3]);
+      P.polyOutline(robe, OUT);
+      for (const fx of [-9, -3, 3, 9]) P.line(pelvisW.x + fx, pelvisW.y + 3, pelvisW.x + fx + sway, hemY - 3, main[1]);
+      P.line(pelvisW.x - pw - 6 + sway, hemY - 2, pelvisW.x + pw + 6 + sway, hemY - 2, c.trim);
+      P.line(pelvisW.x - pw - 6 + sway, hemY - 4, pelvisW.x + pw + 6 + sway, hemY - 4, main[4]);
+      // Gem clasp at the belt.
+      P.poly([
+        [pelvisW.x, pelvisW.y - 6], [pelvisW.x + 5, pelvisW.y - 1],
+        [pelvisW.x, pelvisW.y + 4], [pelvisW.x - 5, pelvisW.y - 1],
+      ], c.accent);
+      P.px(pelvisW.x, pelvisW.y - 2, '#ffffff');
     }
     // Belt and buckle.
     P.poly([
@@ -582,7 +617,7 @@ export function createRenderer(canvas) {
 
   function drawHead(f, head, skin, ramp, c, sway) {
     const { x, y } = head;
-    const r = 13;
+    const r = f.def.build === 'short' ? 16 : 12;
     const dir = f.facing;
     const hurt = f.state === STATE.HITSTUN;
     // Face: skull disc, jaw shadow, ear, cheek light, warm rim
@@ -609,30 +644,40 @@ export function createRenderer(canvas) {
       P.line(x + dir * 5, y + 9, x + dir * 9, y + 9, '#160f20');
       P.px(x + dir * 10, y + 8, '#160f20');
     }
-    if (f.id === 'keris') {
-      // Udeng: wrapped cap with diagonal folds, gold band,
-      // front knot, swaying tail behind.
+    if (f.id === 'wizard') {
+      // Pointed wizard hat: wide brim, tall cone bent at the
+      // tip, gold band, grey hair and beard framing the face.
       P.poly([
-        [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
-        [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
-      ], ramp.clothMain[3]);
+        [x - r - 8, y - 3], [x - r - 2, y - 8], [x + r + 2, y - 8], [x + r + 8, y - 3],
+        [x + r + 2, y - 1], [x - r - 2, y - 1],
+      ], ramp.clothMain[2]);
       P.polyOutline([
-        [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
-        [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
+        [x - r - 8, y - 3], [x - r - 2, y - 8], [x + r + 2, y - 8], [x + r + 8, y - 3],
+        [x + r + 2, y - 1], [x - r - 2, y - 1],
       ], OUT);
-      P.line(x - r + 2, y - 6, x + r - 4, y - r + 1, ramp.clothMain[4]);
-      P.line(x - r + 4, y - 3, x + r - 2, y - r + 4, ramp.clothMain[2]);
-      P.rect(x - r, y - 5, r * 2 + 1, 3, c.trim);
-      P.rect(x - r, y - 5, r * 2 + 1, 1, '#fff3c4');
-      P.disc(x + dir * 4, y - r - 3, 5, OUT);
-      P.disc(x + dir * 4, y - r - 3, 4, ramp.clothMain[4]);
-      P.px(x + dir * 3, y - r - 4, '#fff3c4');
       P.poly([
-        [x - dir * (r + 1), y - 3], [x - dir * (r + 9) + sway, y + 7],
-        [x - dir * (r + 4) + sway, y + 18], [x - dir * (r - 1), y + 3],
+        [x - r + 1, y - 7], [x - 3, y - r - 14], [x - dir * 6, y - r - 22],
+        [x + dir * 3, y - r - 20], [x + 5, y - r - 12], [x + r - 1, y - 7],
       ], ramp.clothMain[3]);
-      P.line(x - dir * (r + 2), y, x - dir * (r + 5) + sway, y + 14, ramp.clothMain[2]);
-      P.rect(x - dir * r - 1, y - 1, 4, 7, ramp.hair[2]);
+      P.poly([
+        [x, y - 7], [x - 2, y - r - 13], [x + dir * 2, y - r - 19], [x + 5, y - r - 12], [x + r - 1, y - 7],
+      ], ramp.clothMain[4]);
+      P.polyOutline([
+        [x - r + 1, y - 7], [x - 3, y - r - 14], [x - dir * 6, y - r - 22],
+        [x + dir * 3, y - r - 20], [x + 5, y - r - 12], [x + r - 1, y - 7],
+      ], OUT);
+      P.rect(x - r + 1, y - 9, r * 2 - 1, 3, c.trim);
+      P.px(x + dir * 6, y - 8, '#fff3c4');
+      P.px(x - dir * 4, y - r - 16, ramp.clothMain[5]);
+      // Grey side hair and moustache over the mouth line.
+      P.rect(x - dir * r - 1, y - 1, 4, 9, ramp.hair[3]);
+      P.poly([
+        [x + dir * 2, y + 6], [x + dir * 11, y + 6], [x + dir * 10, y + 11], [x + dir * 3, y + 10],
+      ], ramp.hair[3]);
+      P.line(x + dir * 3, y + 8, x + dir * 10, y + 8, ramp.hair[2]);
+      // Glowing arcane eye.
+      P.px(x + dir * 8, y - 1, c.accent);
+      P.px(x + dir * 5, y - 1, '#ffffff');
     } else {
       // Helmet: dome with ridge, tall crest, trim band,
       // tapered cheek guards with rivets, metal shine.
@@ -655,10 +700,24 @@ export function createRenderer(canvas) {
       P.px(x - dir * 12, y - 6, RIM);
       P.rect(x - r - 2, y - 3, (r + 2) * 2, 3, c.trim);
       P.rect(x - r - 2, y - 3, (r + 2) * 2, 1, '#dffbff');
-      // Crest: mohawk fin along the dome.
+      // Crest: red plume mohawk along the dome, brow gem,
+      // big nose and beard sides framing the jaw.
       P.poly([
-        [x - 3, y - r - 9], [x + 3, y - r - 9], [x + 3, y - r - 1], [x - 3, y - r - 1],
-      ], c.main);
+        [x - 3, y - r - 11], [x + 3, y - r - 11], [x + 3, y - r - 1], [x - 3, y - r - 1],
+      ], c.accent);
+      P.line(x - 1, y - r - 10, x - 1, y - r - 2, '#ff7a52');
+      P.poly([
+        [x + dir * 1, y - 8], [x + dir * 5, y - 4], [x + dir * 1, y], [x - dir * 3, y - 4],
+      ], c.accent);
+      P.px(x + dir * 1, y - 5, '#ffb08a');
+      P.disc(x + dir * 9, y + 4, 3, skin[4]);
+      P.px(x + dir * 10, y + 3, skin[5]);
+      P.rect(x - r + 1, y + 6, 5, 10, ramp.hair[2]);
+      P.rect(x + r - 5, y + 6, 5, 10, ramp.hair[2]);
+      P.poly([
+        [x + dir * 2, y + 7], [x + dir * 12, y + 7], [x + dir * 11, y + 12], [x + dir * 3, y + 11],
+      ], ramp.hair[3]);
+      P.line(x + dir * 3, y + 9, x + dir * 11, y + 9, ramp.hair[1]);
       P.polyOutline([
         [x - 3, y - r - 9], [x + 3, y - r - 9], [x + 3, y - r - 1], [x - 3, y - r - 1],
       ], OUT);
@@ -696,11 +755,13 @@ export function createRenderer(canvas) {
     shoe({ x: X(-48), y: Y(-4) }, ramp.wood, -dir);
     P.poly([[X(-20), Y(-15)], [X(18), Y(-17)], [X(20), Y(-5)], [X(-18), Y(-4)]], main[3]);
     P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(18), Y(-12)], [X(-18), Y(-12)]], main[4]);
-    if (f.id === 'gerbang') {
+    if (f.id === 'dwarf') {
       P.poly([[X(-8), Y(-16)], [X(14), Y(-16)], [X(14), Y(-6)], [X(-8), Y(-6)]], metal[2]);
       P.line(X(-8), Y(-12), X(14), Y(-12), c.trim);
+      P.poly([[X(6), Y(-16)], [X(18), Y(-14)], [X(18), Y(-6)], [X(6), Y(-6)]], ramp.hair[2]);
     } else {
       P.poly([[X(-10), Y(-16)], [X(10), Y(-16)], [X(10), Y(-10)], [X(-10), Y(-10)]], ramp.clothLight[2]);
+      P.poly([[X(8), Y(-16)], [X(20), Y(-14)], [X(20), Y(-8)], [X(8), Y(-8)]], ramp.hair[3]);
     }
     dseg(12, -14, 24, -8, 4.2, 3.2, main, 2);
     dseg(24, -8, 34, -10, 3.0, 2.4, skin, 3);
@@ -711,11 +772,13 @@ export function createRenderer(canvas) {
     P.disc(hx, hy, 11, skin[3]);
     P.line(hx + 3, hy - 3, hx + 8, hy + 3, '#160f20');
     P.line(hx + 8, hy - 3, hx + 3, hy + 3, '#160f20');
-    if (f.id === 'keris') {
-      P.rect(hx - 11, hy - 11, 22, 5, main[3]);
+    if (f.id === 'wizard') {
+      P.poly([[hx - 14, hy - 8], [hx + 14, hy - 8], [hx + 4, hy - 20], [hx - 6, hy - 22]], main[3]);
+      P.rect(hx - 11, hy - 11, 22, 4, main[4]);
     } else {
       P.disc(hx, hy - 3, 11, metal[3]);
       P.rect(hx - 11, hy - 3, 22, 5, skin[3]);
+      P.rect(hx - 2, hy - 16, 5, 5, c.accent);
     }
     drawWeapon(f, ramp, c, { x: X(36), y: Y(-5) }, Math.PI / 2, false, 0, true);
     void flashWhite;
@@ -742,45 +805,14 @@ export function createRenderer(canvas) {
 
   function drawWeapon(f, ramp, c, handPos, foreAngle, active, sway, dropped = false) {
     const dir = f.facing;
-    if (f.id === 'keris') {
+    if (f.id === 'wizard') {
+      // Arcane staff: long gnarled shaft held upright at rest,
+      // gold claw holding a glowing cyan orb. Swings forward
+      // on attacks with a cyan slash trail and rune ring.
       let angle = dropped ? 0.1 : foreAngle - Math.PI / 2 + 0.15;
-      if (!dropped && f.state === STATE.WIN) angle = -1.35;
-      else if (!dropped && !active) angle = Math.max(-0.55, Math.min(0.75, angle));
-      const dx = Math.cos(angle) * dir;
-      const dy = Math.sin(angle);
-      const pxn = -dy;
-      const pyn = dx * dir;
-      const at = (t, off) => ({
-        x: Math.round(handPos.x + dx * t + pxn * off),
-        y: Math.round(handPos.y + dy * t + pyn * off),
-      });
-      if (active) {
-        slashArc(handPos.x, handPos.y, dir, 42, '#e05c2e', '#ffb03a');
-        for (let a = -0.7; a <= 0.5; a += 0.15) {
-          P.px(handPos.x + dir * Math.round(Math.cos(a) * 46), handPos.y + Math.round(Math.sin(a) * 46), '#fff6dc');
-        }
-      }
-      const h0 = at(-6, 0); const h1 = at(2, 0);
-      P.thickLine(h0.x, h0.y, h1.x, h1.y, 2, ramp.wood[2]);
-      const g = at(4, 0);
-      P.rect(g.x - 2, g.y - 2, 4, 6, c.trim);
-      const blade = [];
-      for (let t = 6; t <= 38; t += 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 - 2));
-      for (let t = 38; t >= 6; t -= 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 + 2));
-      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[4]);
-      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[1]);
-      for (let t = 8; t <= 36; t += 4) {
-        const p = at(t, Math.sin(t * 0.45) * 2.4);
-        P.px(p.x, p.y, ramp.metal[2]);
-      }
-      const glint = at(20, Math.sin(20 * 0.45) * 2.4 - 1);
-      P.px(glint.x, glint.y, ramp.metal[5]);
-      if (active) { const tip = at(38, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); P.px(tip.x - 1, tip.y, '#ffffff'); P.px(tip.x + 1, tip.y, '#ffffff'); }
-    } else {
-      let angle = dropped ? 0.05 : foreAngle - Math.PI / 2 + 0.1;
-      if (!dropped && f.state === STATE.WIN) angle = -1.15;
-      else if (!dropped && !active) angle = 0.42;
-      else if (!dropped) angle = Math.max(-0.35, Math.min(0.55, angle));
+      if (!dropped && f.state === STATE.WIN) angle = -1.5;
+      else if (!dropped && !active) angle = -1.25;
+      else if (!dropped) angle = Math.max(-1.1, Math.min(0.55, angle));
       const dx = Math.cos(angle) * dir;
       const dy = Math.sin(angle);
       const at = (t, off = 0) => ({
@@ -788,29 +820,72 @@ export function createRenderer(canvas) {
         y: Math.round(handPos.y + dy * t + dx * dir * off),
       });
       if (active) {
-        const s0 = at(32, -4); const s1 = at(80, -4);
-        P.line(s0.x, s0.y, s1.x, s1.y, '#b4f5ff');
-        const s2 = at(40, 3); const s3 = at(76, 3);
-        P.line(s2.x, s2.y, s3.x, s3.y, '#4fd8e8');
-        slashArc(handPos.x + dx * 38, handPos.y + dy * 38, dir, 46, '#1c7d94', '#4fd8e8');
+        slashArc(handPos.x + dx * 30, handPos.y + dy * 30, dir, 34, '#1c7d94', '#4fd8e8');
+        const ringC = at(58, 0);
+        P.ellipseOutline(ringC.x, ringC.y, 12, 12, '#4fd8e8');
+        P.ellipseOutline(ringC.x, ringC.y, 8, 8, '#aef4ff');
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+          P.px(ringC.x + Math.round(Math.cos(a) * 10), ringC.y + Math.round(Math.sin(a) * 10), '#ffffff');
+        }
       }
-      const butt = at(-44, 0); const tipBase = at(56, 0);
-      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 2, ramp.wood[2]);
-      P.line(butt.x, butt.y - 1, tipBase.x, tipBase.y - 1, ramp.wood[4]);
-      const cap = at(-46, 0);
-      P.rect(cap.x - 2, cap.y - 2, 4, 6, ramp.metal[2]);
-      const collar = at(54, 0);
-      P.rect(collar.x - 2, collar.y - 2, 4, 6, c.trim);
-      const blade = [at(56, -4), at(72, -2), at(84, 0), at(72, 2), at(56, 4), at(62, 0)];
-      P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[4]);
-      P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[1]);
-      const r0 = at(58, 0); const r1 = at(82, 0);
-      P.line(r0.x, r0.y, r1.x, r1.y, ramp.metal[2]);
-      const glint = at(70, -1);
+      const butt = at(-34, 0); const top = at(52, 0);
+      P.thickLine(butt.x, butt.y, top.x, top.y, 2, ramp.wood[2]);
+      P.line(butt.x, butt.y - 1, top.x, top.y - 1, ramp.wood[4]);
+      const knot = at(18, 0);
+      P.px(knot.x, knot.y, ramp.wood[0]);
+      const wrap = at(-4, 0);
+      P.rect(wrap.x - 2, wrap.y - 2, 5, 5, c.trim);
+      // Gold claw + glowing orb.
+      const orb = at(58, 0);
+      for (const sgn of [-1, 1]) {
+        const claw = at(52, sgn * 6);
+        P.line(claw.x, claw.y, orb.x, orb.y, c.trim);
+      }
+      P.ditherDisc(orb.x, orb.y, 11, '#1c7d94', 0.33);
+      P.disc(orb.x, orb.y, 7, c.accent);
+      P.disc(orb.x - 1, orb.y - 1, 4, '#aef4ff');
+      P.px(orb.x - 2, orb.y - 3, '#ffffff');
+      P.px(orb.x + 3, orb.y + 2, '#dffbff');
+      if (active) { P.px(orb.x, orb.y, '#ffffff'); P.px(orb.x, orb.y - 8, '#ffffff'); P.px(orb.x - 8, orb.y, '#aef4ff'); P.px(orb.x + 8, orb.y, '#aef4ff'); }
+    } else {
+      let angle = dropped ? 0.05 : foreAngle - Math.PI / 2 + 0.1;
+      if (!dropped && f.state === STATE.WIN) angle = -1.35;
+      else if (!dropped && !active) angle = -0.5;
+      else if (!dropped) angle = Math.max(-0.6, Math.min(0.85, angle));
+      const dx = Math.cos(angle) * dir;
+      const dy = Math.sin(angle);
+      const at = (t, off = 0) => ({
+        x: Math.round(handPos.x + dx * t - dy * off),
+        y: Math.round(handPos.y + dy * t + dx * dir * off),
+      });
+      if (active) {
+        slashArc(handPos.x + dx * 30, handPos.y + dy * 30, dir, 48, '#8c2f22', '#ffb03a');
+        const s0 = at(36, -5); const s1 = at(66, -5);
+        P.line(s0.x, s0.y, s1.x, s1.y, '#fff6dc');
+      }
+      // Warhammer: thick wooden haft, huge steel block head
+      // with gold bands and a red clan rune.
+      const butt = at(-16, 0); const headBase = at(40, 0);
+      P.thickLine(butt.x, butt.y, headBase.x, headBase.y, 3, ramp.wood[2]);
+      P.line(butt.x, butt.y - 2, headBase.x, headBase.y - 2, ramp.wood[4]);
+      const grip = at(2, 0);
+      P.rect(grip.x - 3, grip.y - 3, 6, 6, ramp.wood[0]);
+      const headPts = [at(36, -13), at(60, -13), at(65, -7), at(65, 7), at(60, 13), at(36, 13), at(32, 7), at(32, -7)];
+      P.poly(headPts.map((p) => [p.x, p.y]), ramp.metal[2]);
+      const headHi = [at(38, -13), at(58, -13), at(62, -8), at(40, -8)];
+      P.poly(headHi.map((p) => [p.x, p.y]), ramp.metal[3]);
+      P.polyOutline(headPts.map((p) => [p.x, p.y]), ramp.metal[0]);
+      const band0 = at(42, -11); const band1 = at(42, 11);
+      P.line(band0.x, band0.y, band1.x, band1.y, c.trim);
+      const band2 = at(56, -11); const band3 = at(56, 11);
+      P.line(band2.x, band2.y, band3.x, band3.y, ramp.metal[1]);
+      const face = at(49, 0);
+      P.line(face.x - 4, face.y, face.x + 4, face.y, c.accent);
+      P.line(face.x, face.y - 4, face.x, face.y + 4, c.accent);
+      P.px(face.x, face.y, '#ffb08a');
+      const glint = at(60, -5);
       P.px(glint.x, glint.y, ramp.metal[5]);
-      if (active) { const tip = at(84, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#b4f5ff'); }
-      const t0 = at(52, 2);
-      P.poly([[t0.x, t0.y], [t0.x - dir * 6 + sway, t0.y + 10], [t0.x + dir * 2, t0.y + 8]], c.main);
+      if (active) { const tip = at(62, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); }
     }
   }
 
@@ -915,20 +990,23 @@ export function createRenderer(canvas) {
       OP.line(10, 6, 13, 6, '#160f20');
       OP.px(11, 11, '#160f20');
       OP.px(5, 5, RIM);
-      if (f.id === 'keris') {
-        OP.poly([[4, 7], [4, 3], [14, 3], [14, 7]], ramp.clothMain[3]);
-        OP.rect(4, 6, 11, 1, c.trim);
-        OP.disc(8, 2, 2, ramp.clothMain[4]);
+      if (f.id === 'wizard') {
+        OP.poly([[2, 7], [4, 6], [14, 6], [16, 7], [14, 8], [4, 8]], ramp.clothMain[2]);
+        OP.poly([[5, 6], [8, 0], [11, 1], [13, 6]], ramp.clothMain[3]);
+        OP.rect(5, 5, 9, 1, c.trim);
+        OP.poly([[6, 11], [12, 11], [11, 16], [9, 17], [7, 16]], ramp.hair[3]);
+        OP.px(11, 8, c.accent);
       } else {
         OP.disc(9, 7, 5, ramp.metal[3]);
         OP.rect(4, 8, 11, 5, ramp.skin[3]);
         OP.px(11, 8, '#ffffff');
         OP.px(12, 8, '#160f20');
         OP.rect(4, 7, 11, 1, c.trim);
-        OP.rect(8, 0, 2, 3, c.main);
+        OP.rect(8, 0, 2, 3, c.accent);
         OP.rect(3, 8, 2, 4, ramp.metal[2]);
         OP.rect(13, 8, 2, 4, ramp.metal[2]);
         OP.px(7, 4, ramp.metal[5]);
+        OP.poly([[5, 11], [13, 11], [12, 16], [9, 17], [6, 16]], ramp.hair[2]);
       }
       portraitCache.set(key, off);
     }
@@ -954,42 +1032,46 @@ export function createRenderer(canvas) {
     meterBar(a, 24, FIELD.height - 72, 400, false, game.frame);
     meterBar(b, FIELD.width - 24 - 400, FIELD.height - 72, 400, true, game.frame);
 
-    // Diamond timer plate (Granblue Versus style) with glow.
+    // Timer plate (SFIV pattern, upgraded): dark angled plate
+    // with gold frame at top centre, ROUND label above the
+    // number, win pips below.
     const tcx = FIELD.width / 2;
-    const tcy = 66;
-    const tr = 62;
-    const diamond = [[tcx, tcy - tr], [tcx + tr * 0.82, tcy], [tcx, tcy + tr], [tcx - tr * 0.82, tcy]];
-    const traceD = (pts, off) => {
+    const tw = 128;
+    const th = 96;
+    const tx = tcx - tw / 2;
+    const ty = 8;
+    const plate = [[tx + 14, ty], [tx + tw - 14, ty], [tx + tw, ty + th - 18], [tx + tw - 14, ty + th], [tx + 14, ty + th], [tx, ty + th - 18]];
+    const traceP = (pts, off) => {
       ctx.beginPath();
       ctx.moveTo(pts[0][0] + off, pts[0][1] + off);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + off, pts[i][1] + off);
       ctx.closePath();
     };
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
-    traceD(diamond, 5);
+    traceP(plate, 5);
     ctx.fill();
     ctx.save();
     ctx.shadowColor = '#ffd166';
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = 'rgba(12, 8, 24, 0.95)';
-    traceD(diamond, 0);
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = 'rgba(12, 8, 24, 0.96)';
+    traceP(plate, 0);
     ctx.fill();
     ctx.restore();
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 3;
-    traceD(diamond, 0);
+    traceP(plate, 0);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 246, 232, 0.35)';
+    ctx.strokeStyle = 'rgba(255, 246, 232, 0.3)';
     ctx.lineWidth = 1;
-    traceD([[tcx, tcy - tr + 9], [tcx + tr * 0.82 - 8, tcy], [tcx, tcy + tr - 9], [tcx - tr * 0.82 + 8, tcy]], 0);
+    traceP(plate.map(([px, py]) => [tcx + (px - tcx) * 0.88, ty + th / 2 + (py - ty - th / 2) * 0.82]), 0);
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `bold 58px ${FONT}`;
-    ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
-    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, tcy + 6);
     ctx.font = `bold 13px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`ROUND ${game.round}`, tcx, tcy + 30);
+    ctx.fillText(`ROUND ${game.round}`, tcx, ty + 24);
+    ctx.font = `bold 56px ${FONT}`;
+    ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
+    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), tcx, ty + 78);
     ctx.textAlign = 'left';
 
     comboCounter(a, 36, 236, false);
@@ -1075,14 +1157,14 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = STAGE_COLORS.panelEdge;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(barX, gaugeY, barW, gaugeH);
-    ctx.font = `bold 22px ${FONT}`;
+    ctx.font = `26px ${FONT_SCRIPT}`;
     ctx.fillStyle = STAGE_COLORS.text;
     ctx.strokeStyle = 'rgba(10,6,20,0.85)';
     ctx.lineWidth = 4;
     ctx.textAlign = flip ? 'right' : 'left';
     const nameX = flip ? x + w - port - 8 : x + port + 8;
-    ctx.strokeText(f.def.name, nameX, y + barH + 38);
-    ctx.fillText(f.def.name, nameX, y + barH + 38);
+    ctx.strokeText(f.def.name, nameX, y + barH + 40);
+    ctx.fillText(f.def.name, nameX, y + barH + 40);
     ctx.font = `bold 17px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
     ctx.textAlign = flip ? 'left' : 'right';
@@ -1145,13 +1227,30 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = ready ? '#ffe66d' : STAGE_COLORS.panelEdge;
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, barH);
-    // Stock count big at the outer end (SF6 style), percent next
-    // to the label (Granblue style).
+    // Circular gauge at the outer end (SFIV pattern, upgraded):
+    // gold ring, arc fill for meter, stock number in the middle.
     const stocks = Math.floor(f.meter / ROUND.specialCost);
-    ctx.font = `bold 30px ${FONT}`;
-    ctx.fillStyle = ready ? '#ffe66d' : STAGE_COLORS.muted;
-    ctx.textAlign = flip ? 'right' : 'left';
-    ctx.fillText(String(stocks), flip ? x - 8 : x + w + 8, y + barH - 1);
+    const gx = flip ? x - 34 : x + w + 34;
+    const gy = y + barH / 2;
+    const gr = 26;
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
+    ctx.beginPath(); ctx.arc(gx + 3, gy + 3, gr + 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = STAGE_COLORS.meterBack;
+    ctx.beginPath(); ctx.arc(gx, gy, gr + 4, 0, TAU); ctx.fill();
+    ctx.strokeStyle = ready ? '#ffe66d' : STAGE_COLORS.panelEdge;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(gx, gy, gr + 4, 0, TAU); ctx.stroke();
+    ctx.save();
+    if (ready) { ctx.shadowColor = STAGE_COLORS.meterFull; ctx.shadowBlur = 10; }
+    ctx.strokeStyle = ready ? STAGE_COLORS.meterFull : STAGE_COLORS.meter;
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(gx, gy, gr - 4, -Math.PI / 2, -Math.PI / 2 + TAU * frac); ctx.stroke();
+    ctx.restore();
+    ctx.font = `bold 26px ${FONT}`;
+    ctx.fillStyle = ready ? '#ffe66d' : STAGE_COLORS.text;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(stocks), gx, gy + 9);
+    ctx.textAlign = 'left';
     ctx.font = `bold 13px ${FONT_UI}`;
     ctx.textAlign = flip ? 'right' : 'left';
     ctx.fillText(`SPECIAL ${Math.floor(f.meter)}%${ready ? ' READY' : ''}`, flip ? x + w : x, y - 8);
@@ -1177,22 +1276,81 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'left';
   }
 
+  // Brush-stroke banner (SFIV FIGHT style): giant italic brush
+  // letters with a fire gradient (red to orange to yellow) and
+  // a thick black stroke, over a black ink slash sweeping
+  // behind. Drawn entirely in code: skewed text, vertical
+  // gradient fill, jagged ink polygon. No font downloads.
+  function brushText(text, cx, cy, size) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.transform(1, 0, -0.18, 1, 0, 0);
+    ctx.font = `italic bold ${size}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0a0512';
+    ctx.lineWidth = Math.max(8, size * 0.16);
+    ctx.strokeText(text, 0, 0);
+    const grad = ctx.createLinearGradient(0, -size * 0.55, 0, size * 0.55);
+    grad.addColorStop(0, '#ffe66d');
+    grad.addColorStop(0.35, '#ffb03a');
+    grad.addColorStop(0.65, '#ff5a1e');
+    grad.addColorStop(1, '#c40000');
+    ctx.fillStyle = grad;
+    ctx.fillText(text, 0, 0);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillText(text, 0, -size * 0.06);
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = grad;
+    ctx.fillText(text, 0, -size * 0.03);
+    ctx.restore();
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  function inkSlash(cx, cy, w, h) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(5, 2, 10, 0.92)';
+    ctx.beginPath();
+    const pts = [
+      [cx - w / 2, cy + h * 0.1], [cx - w * 0.32, cy - h * 0.42], [cx - w * 0.1, cy - h * 0.3],
+      [cx + w * 0.14, cy - h * 0.46], [cx + w * 0.36, cy - h * 0.28], [cx + w / 2, cy - h * 0.05],
+      [cx + w * 0.4, cy + h * 0.3], [cx + w * 0.12, cy + h * 0.44], [cx - w * 0.18, cy + h * 0.34],
+      [cx - w * 0.42, cy + h * 0.42],
+    ];
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawBanner(game) {
     const b = game.banner;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, b.life / 18));
-    ctx.textAlign = 'center';
-    ctx.font = `bold ${b.size || 92}px ${FONT}`;
-    ctx.lineWidth = 14;
-    ctx.strokeStyle = 'rgba(16,8,28,0.94)';
-    ctx.lineJoin = 'round';
     const by = b.y || 300;
-    ctx.strokeText(b.text, FIELD.width / 2, by);
-    ctx.fillStyle = b.color || '#ffd166';
-    ctx.fillText(b.text, FIELD.width / 2, by);
+    const brush = b.text === 'FIGHT!' || b.text.startsWith('ROUND') || b.text === 'K.O.' || b.text === 'METEOR STORM' || b.text === 'EARTHQUAKE' || b.text === 'SPECIAL CLASH';
+    if (brush && b.text) {
+      const size = b.text === 'FIGHT!' ? 190 : (b.size || 92) * 1.35;
+      inkSlash(FIELD.width / 2, by - size * 0.32, Math.min(1120, size * b.text.length * 0.62), size * 1.15);
+      brushText(b.text, FIELD.width / 2, by - size * 0.32, size);
+    } else if (b.text) {
+      ctx.textAlign = 'center';
+      ctx.font = `bold ${b.size || 92}px ${FONT}`;
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = 'rgba(16,8,28,0.94)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(b.text, FIELD.width / 2, by);
+      ctx.fillStyle = b.color || '#ffd166';
+      ctx.fillText(b.text, FIELD.width / 2, by);
+    }
     if (b.sub) {
+      ctx.textAlign = 'center';
       ctx.font = `bold 26px ${FONT_UI}`;
       ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(16,8,28,0.94)';
+      ctx.lineJoin = 'round';
       ctx.strokeText(b.sub, FIELD.width / 2, by + 44);
       ctx.fillStyle = STAGE_COLORS.text;
       ctx.fillText(b.sub, FIELD.width / 2, by + 44);
@@ -1209,12 +1367,12 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = 'rgba(16,8,28,0.95)';
     ctx.lineWidth = 12;
     ctx.lineJoin = 'round';
-    ctx.strokeText('KERIS CLASH ARENA', FIELD.width / 2, 170);
+    ctx.strokeText('ARCANE CLASH ARENA', FIELD.width / 2, 170);
     ctx.fillStyle = '#ffd166';
-    ctx.fillText('KERIS CLASH ARENA', FIELD.width / 2, 170);
+    ctx.fillText('ARCANE CLASH ARENA', FIELD.width / 2, 170);
     ctx.font = `bold 22px ${FONT_UI}`;
     ctx.fillStyle = STAGE_COLORS.text;
-    ctx.fillText('2 fighters, 8 moves each, best of 3 rounds, 60 second rounds', FIELD.width / 2, 212);
+    ctx.fillText('Wizard vs Dwarf, 9 moves each, best of 3 rounds, 60 second rounds', FIELD.width / 2, 212);
     const options = ['VERSUS 2 PLAYERS', 'VERSUS AI EASY', 'VERSUS AI NORMAL', 'VERSUS AI HARD'];
     options.forEach((label, i) => {
       const y = 290 + i * 62;
@@ -1227,7 +1385,7 @@ export function createRenderer(canvas) {
     ctx.font = `bold 17px ${FONT_UI}`;
     ctx.fillStyle = STAGE_COLORS.muted;
     ctx.fillText('W/S or arrows choose, Enter starts. P1: WASD + F/G/H. P2: arrows + K/L/;', FIELD.width / 2, 580);
-    ctx.fillText('Hold away to block. Crouch block stops lows. F+G close up grabs.', FIELD.width / 2, 608);
+    ctx.fillText('Hold away to block. Crouch block stops lows. F+G grabs. Special at full meter unleashes the ultimate.', FIELD.width / 2, 608);
     ctx.textAlign = 'left';
   }
 
@@ -1268,10 +1426,10 @@ export function createRenderer(canvas) {
     ctx.fillText(f.def.title, x + 84, y + 60);
     const moves = MOVESETS[f.id];
     moves.forEach((m, i) => {
-      const rowY = y + 96 + i * 43;
+      const rowY = y + 92 + i * 39;
       ctx.font = `bold 16px ${FONT_UI}`;
-      ctx.fillStyle = STAGE_COLORS.text;
-      ctx.fillText(m.name, x + 18, rowY);
+      ctx.fillStyle = m.ult ? '#ffb03a' : STAGE_COLORS.text;
+      ctx.fillText(m.ult ? `ULT ${m.name}` : m.name, x + 18, rowY);
       ctx.font = `bold 13px ${FONT_UI}`;
       ctx.fillStyle = STAGE_COLORS.muted;
       ctx.fillText(m.button, x + 18, rowY + 17);

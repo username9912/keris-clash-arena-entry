@@ -173,17 +173,26 @@ function ridge(P, dark, light, points) {
 }
 
 function pagoda(P, cx, baseY) {
-  const dark = '#2c1a44';
-  const lit = '#543d7d';
-  P.rect(cx - 16, baseY, 32, 34, dark);
-  P.rect(cx - 16, baseY, 4, 34, lit);
-  P.poly([[cx - 26, baseY], [cx + 26, baseY], [cx + 18, baseY - 12], [cx - 18, baseY - 12]], dark);
-  P.rect(cx - 11, baseY - 26, 22, 14, dark);
-  P.poly([[cx - 20, baseY - 26], [cx + 20, baseY - 26], [cx + 13, baseY - 36], [cx - 13, baseY - 36]], dark);
-  P.rect(cx - 2, baseY - 48, 4, 12, dark);
-  P.px(cx, baseY - 50, '#ffd166');
-  P.rect(cx - 3, baseY + 10, 6, 9, '#ffb03a');
-  P.px(cx, baseY - 19, '#ffb03a');
+  // Castle keep silhouette: two towers with battlements, a
+  // central spire, lit windows and a hanging banner.
+  const dark = '#1c1440';
+  const lit = '#45347e';
+  P.rect(cx - 34, baseY, 68, 36, dark);
+  P.rect(cx - 34, baseY, 5, 36, lit);
+  for (const tx of [cx - 40, cx + 28]) {
+    P.rect(tx, baseY - 22, 12, 58, dark);
+    P.rect(tx, baseY - 22, 3, 58, lit);
+    for (let i = 0; i < 3; i++) P.rect(tx + i * 5, baseY - 28, 3, 6, dark);
+    P.px(tx + 6, baseY - 8, '#ffb03a');
+    P.px(tx + 6, baseY + 8, '#ffb03a');
+  }
+  P.rect(cx - 9, baseY - 40, 18, 40, dark);
+  P.poly([[cx - 13, baseY - 40], [cx + 13, baseY - 40], [cx, baseY - 62]], dark);
+  P.px(cx, baseY - 63, '#ffd166');
+  P.rect(cx - 3, baseY - 30, 6, 9, '#ffb03a');
+  P.rect(cx - 2, baseY + 12, 5, 12, '#ffb03a');
+  P.poly([[cx - 6, baseY + 4], [cx + 6, baseY + 4], [cx + 4, baseY + 18], [cx, baseY + 14], [cx - 4, baseY + 18]], '#8c2f22');
+  P.px(cx, baseY + 10, '#ffd166');
 }
 
 function tree(P, x, height, dir) {
@@ -279,8 +288,14 @@ function floor(P, stage) {
     P.line(tx, GY + 2, bx, GY + 16, '#1d1230');
   }
   P.line(0, GY + 8, LOW_W, GY + 8, '#1d1230');
+  // Arcane rune circle etched in the arena floor.
   P.ellipseOutline(LOW_W / 2, GY + 8, 66, 6, '#8a6b2e');
+  P.ellipseOutline(LOW_W / 2, GY + 8, 48, 4, '#5e4a9e');
   P.ellipse(LOW_W / 2, GY + 8, 24, 2, '#6b5322');
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    P.px(LOW_W / 2 + Math.round(Math.cos(a) * 56), GY + 8 + Math.round(Math.sin(a) * 5), '#ffd166');
+  }
   for (const tile of stage.tiles) {
     P.polyOutline([[tile.x, GY + 22], [tile.x + tile.w, GY + 22], [tile.x + tile.w, GY + 42], [tile.x, GY + 42]], '#2c1c44');
     if (tile.crack) {

@@ -6,7 +6,7 @@
 import { FIELD, ROUND } from './config.js';
 import { STATE, startAttack } from './fighters.js';
 
-export const SHOT_NAMES = ['cover', 'select', 'play', 'winner'];
+export const SHOT_NAMES = ['cover', 'select', 'play', 'winner', 'fight'];
 
 function place(f, x, hp, meter, wins) {
   f.x = x;
@@ -37,24 +37,33 @@ export function stageShot(game, name, seed) {
     game.screen = 'fight';
     game.round = 3;
     game.timer = 37;
-    place(a, 470, 640, 72, 1);
-    place(b, 760, 430, 48, 1);
+    place(a, 425, 640, 100, 1);
+    place(b, 815, 430, 48, 1);
     a.facing = 1;
     b.facing = -1;
-    startAttack(a, 'heavy');
+    startAttack(a, 'ult');
     a.stateT = a.attack.startup + 2;
     b.state = STATE.HITSTUN;
     b.stateT = 3;
     b.flash = 0;
     a.combo = 7;
     a.comboTimer = 60;
-    game.projectiles.push({ x: 640, y: FIELD.groundY - 230, vx: 0, owner: 1, size: 22, move: null, life: 99 });
-    burst(game, 700, FIELD.groundY - 240, '#ffd166', 26, seed);
-    burst(game, 640, FIELD.groundY - 230, '#4fd8e8', 18, seed + 7);
-    game.rings.push({ x: 690, y: FIELD.groundY - 238, radius: 44, life: 12, maxLife: 16, color: '#fff6e8' });
-    game.damageNumbers.push({ x: 870, y: FIELD.groundY - 300, text: '120', life: 40, big: true, color: '#ffd166' });
-    game.banner = { text: 'SPECIAL CLASH', sub: 'Round 3, next hit takes the match', life: 60, size: 72, color: '#ffd166', y: 205 };
+    game.projectiles.push({ x: 650, y: FIELD.groundY - 250, vx: 0, owner: 0, size: 34, move: null, life: 99 });
+    burst(game, 730, FIELD.groundY - 240, '#ffb03a', 30, seed);
+    burst(game, 650, FIELD.groundY - 250, '#4fd8e8', 20, seed + 7);
+    game.rings.push({ x: 720, y: FIELD.groundY - 240, radius: 48, life: 12, maxLife: 16, color: '#fff6e8' });
+    game.damageNumbers.push({ x: 880, y: FIELD.groundY - 300, text: '230', life: 40, big: true, color: '#ffd166' });
+    game.banner = { text: 'METEOR STORM', sub: 'Round 3, next hit takes the match', life: 60, size: 64, color: '#ffb03a', y: 215 };
     game.flash = 1;
+  } else if (name === 'fight') {
+    game.screen = 'fight';
+    game.round = 1;
+    game.timer = 99;
+    place(a, 430, ROUND.maxHp, 0, 0);
+    place(b, 850, ROUND.maxHp, 0, 0);
+    a.facing = 1;
+    b.facing = -1;
+    game.banner = { text: 'FIGHT!', sub: '', life: 60, size: 190, color: '#ffb03a', y: 380 };
   } else if (name === 'select') {
     game.screen = 'select';
     game.round = 1;

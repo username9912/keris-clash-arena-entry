@@ -43,7 +43,7 @@ const game = {
   menuIndex: 1,
   mode: MODES[1],
   modeLabel: MODES[1].label,
-  fighters: [createFighter('keris', 0), createFighter('gerbang', 1)],
+  fighters: [createFighter('wizard', 0), createFighter('dwarf', 1)],
   stage: createStage(seed),
   projectiles: [],
   sparks: [],
@@ -194,7 +194,7 @@ function tryAttack(fighter, cmd, foe) {
   const forward = fighter.facing === 1 ? cmd.right : cmd.left;
   let moveId = null;
   if (cmd.lightHeld && cmd.heavyHeld && (cmd.light || cmd.heavy)) moveId = 'grab';
-  else if (cmd.special) moveId = 'special';
+  else if (cmd.special) moveId = fighter.meter >= ROUND.ultCost ? 'ult' : 'special';
   else if (cmd.heavy && forward && grounded) moveId = 'kick';
   else if (cmd.heavy) moveId = 'heavy';
   else if (cmd.light && cmd.crouch && grounded) moveId = 'sweep';
@@ -205,6 +205,12 @@ function tryAttack(fighter, cmd, foe) {
   if (moveId === 'special') {
     if (fighter.meter < ROUND.specialCost) return;
     fighter.meter -= ROUND.specialCost;
+  }
+  if (moveId === 'ult') {
+    if (fighter.meter < ROUND.ultCost) return;
+    fighter.meter -= ROUND.ultCost;
+    setBanner(move.name, '', 84, '#ffb03a', 46);
+    game.shake = Math.max(game.shake, 0.5);
   }
   if (startAttack(fighter, moveId)) {
     audio.swing();

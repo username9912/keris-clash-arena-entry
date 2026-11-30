@@ -1,4 +1,4 @@
-// Keris Clash Arena hand-in program (Node 22, standard library only).
+// Arcane Clash Arena hand-in program (Node 22, standard library only).
 // It copies game/ and screenshots/ from beside this file into the
 // output directory and writes dossier.json with buildDossier from
 // the vendored make.fun library, exactly as the kit requires.
