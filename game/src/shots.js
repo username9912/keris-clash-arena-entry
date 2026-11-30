@@ -45,7 +45,7 @@ export function stageShot(game, name, seed) {
     a.stateT = a.attack.startup + 2;
     b.state = STATE.HITSTUN;
     b.stateT = 3;
-    b.flash = 2;
+    b.flash = 0;
     a.combo = 7;
     a.comboTimer = 60;
     game.projectiles.push({ x: 640, y: FIELD.groundY - 230, vx: 0, owner: 1, size: 22, move: null, life: 99 });

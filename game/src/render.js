@@ -227,32 +227,82 @@ export function createRenderer(canvas) {
     };
   }
 
-  function limb(a, b, w, ramp, tone) {
-    w = w * 3;
-    P.thickLine(a.x, a.y, b.x, b.y, w + 1, OUT);
-    P.thickLine(a.x, a.y, b.x, b.y, w, ramp[tone]);
+  // Shaped limb segment: tapered quad from joint a (half-width
+  // wA) to joint b (half-width wB), hard outline, base tone,
+  // shadow on the lower side, highlight along the upper edge,
+  // and a joint disc at b so elbows and knees read as joints,
+  // never as sticks.
+  function segDraw(a, b, wA, wB, ramp, tone) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len = Math.hypot(dx, dy) || 1;
-    const nx = Math.round((-dy / len) * w);
-    const ny = Math.round((dx / len) * w);
-    P.line(a.x - nx, a.y - ny, b.x - nx, b.y - ny, ramp[Math.max(0, tone - 1)]);
-    P.line(a.x + nx, a.y + ny, b.x + nx, b.y + ny, ramp[Math.min(3, tone + 1)]);
+    const nx = -dy / len;
+    const ny = dx / len;
+    const quad = (wa, wb) => [
+      [a.x + nx * wa, a.y + ny * wa], [b.x + nx * wb, b.y + ny * wb],
+      [b.x - nx * wb, b.y - ny * wb], [a.x - nx * wa, a.y - ny * wa],
+    ];
+    P.poly(quad(wA + 1, wB + 1), OUT);
+    P.poly(quad(wA, wB), ramp[tone]);
+    // Shadow half: the side whose outward normal points down.
+    const s = ny > 0 ? 1 : -1;
+    const off = 0.18;
+    P.poly([
+      [a.x + nx * wA * off * s, a.y + ny * wA * off * s],
+      [b.x + nx * wB * off * s, b.y + ny * wB * off * s],
+      [b.x + nx * wB * s, b.y + ny * wB * s],
+      [a.x + nx * wA * s, a.y + ny * wA * s],
+    ], ramp[Math.max(0, tone - 1)]);
+    // Highlight along the upper edge.
+    P.line(a.x - nx * wA * s, a.y - ny * wA * s, b.x - nx * wB * s, b.y - ny * wB * s, ramp[Math.min(3, tone + 1)]);
+    // Joint disc at b.
+    P.disc(b.x, b.y, Math.max(2, Math.round(wB)), ramp[tone]);
+    P.px(b.x - Math.round(nx * wB * 0.5), b.y - Math.round(ny * wB * 0.5), ramp[Math.min(3, tone + 1)]);
+  }
+
+  // A slice of a segment (cuffs, pant flares, bands): quad from
+  // t0 to t1 along a->b with its own half-widths and flat colour.
+  function segPart(a, b, t0, t1, wA, wB, color, outline = true) {
+    const p0 = { x: lerp(a.x, b.x, t0), y: lerp(a.y, b.y, t0) };
+    const p1 = { x: lerp(a.x, b.x, t1), y: lerp(a.y, b.y, t1) };
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const quad = (wa, wb) => [
+      [p0.x + nx * wa, p0.y + ny * wa], [p1.x + nx * wb, p1.y + ny * wb],
+      [p1.x - nx * wb, p1.y - ny * wb], [p0.x - nx * wa, p0.y - ny * wa],
+    ];
+    if (outline) P.poly(quad(wA + 1, wB + 1), OUT);
+    P.poly(quad(wA, wB), color);
   }
 
   function fist(p, ramp, big = false) {
-    const r = big ? 4 : 2;
+    const r = big ? 4 : 3;
     P.disc(p.x, p.y, r + 1, OUT);
     P.disc(p.x, p.y, r, ramp[2]);
+    P.disc(p.x - 1, p.y + 1, Math.max(1, r - 2), ramp[1]);
     P.px(p.x - 1, p.y - 1, ramp[3]);
+    P.px(p.x + 1, p.y - 1, ramp[3]);
+    P.px(p.x, p.y + 1, ramp[0]);
   }
 
   function shoe(p, ramp, dir) {
+    // Sandal with sole, toe cap and strap, toe toward facing.
     P.poly([
-      [p.x - 4 * dir, p.y - 4], [p.x + 8 * dir, p.y - 4],
-      [p.x + 10 * dir, p.y], [p.x - 4 * dir, p.y],
+      [p.x - 5 * dir, p.y - 5], [p.x + 9 * dir, p.y - 5],
+      [p.x + 13 * dir, p.y - 2], [p.x + 13 * dir, p.y],
+      [p.x - 5 * dir, p.y],
     ], ramp[1]);
-    P.line(p.x - 4 * dir, p.y - 2, p.x + 8 * dir, p.y - 2, ramp[3]);
+    P.polyOutline([
+      [p.x - 5 * dir, p.y - 5], [p.x + 9 * dir, p.y - 5],
+      [p.x + 13 * dir, p.y - 2], [p.x + 13 * dir, p.y],
+      [p.x - 5 * dir, p.y],
+    ], OUT);
+    P.line(p.x - 5 * dir, p.y, p.x + 13 * dir, p.y, ramp[0]);
+    P.line(p.x + 2 * dir, p.y - 5, p.x + 9 * dir, p.y - 5, ramp[3]);
+    P.px(p.x + 11 * dir, p.y - 2, ramp[3]);
   }
 
   function drawFighter(f) {
@@ -295,79 +345,157 @@ export function createRenderer(canvas) {
     const pw = Math.round((seg.waistHalf + 8) / 2);
     const cw = Math.round((seg.chestHalf + 10) / 2);
 
-    // Back arm and leg (darker tones).
-    limb(w(armB.sh), w(armB.el), 1, main, 1);
-    limb(w(armB.el), w(armB.wr), 1, skin, 1);
+    // Back arm and leg (darker tones, slightly slimmer).
+    segDraw(w(armB.sh), w(armB.el), 4.2, 3.4, main, 1);
+    segDraw(w(armB.el), w(armB.wr), 3.2, 2.5, skin, 1);
+    segPart(w(armB.el), w(armB.wr), 0.72, 0.95, 3.2, 3.0, light[1]);
     fist(w(armB.wr), skin);
-    limb(w(legB.hip), w(legB.knee), 1, pants, 1);
-    limb(w(legB.knee), w(legB.ank), 1, pants, 1);
+    segDraw(w(legB.hip), w(legB.knee), 6.2, 4.6, pants, 1);
+    segDraw(w(legB.knee), w(legB.ank), 4.6, 3.2, pants, 1);
+    segPart(w(legB.knee), w(legB.ank), 0.68, 1.0, 3.4, 4.8, pants[1]);
     shoe(w(legB.ank), ramp.wood, dir);
 
-    // Torso: base, lit front half, shadow back edge, outline.
+    // Torso: tapered hexagon, wide chest curving to a narrow
+    // waist, lit front half, shadow back edge, hard outline.
     const pelvisW = w(pelvis);
     const chestW = w(chest);
+    const cwT = cw + 1;
+    const midY = Math.round(lerp(chestW.y, pelvisW.y, 0.58));
+    const midX = Math.round(lerp(chestW.x, pelvisW.x, 0.58));
+    const mw = Math.max(10, pw - 1);
     const torsoPts = [
-      [pelvisW.x - dir * pw, pelvisW.y + 1],
-      [chestW.x - dir * cw, chestW.y],
-      [chestW.x + dir * cw, chestW.y],
-      [pelvisW.x + dir * pw, pelvisW.y + 1],
+      [chestW.x - dir * cwT, chestW.y],
+      [chestW.x + dir * cwT, chestW.y],
+      [midX + dir * mw, midY],
+      [pelvisW.x + dir * (pw + 1), pelvisW.y + 1],
+      [pelvisW.x - dir * (pw + 1), pelvisW.y + 1],
+      [midX - dir * mw, midY],
     ];
     P.poly(torsoPts, main[2]);
-    P.poly([[chestW.x, chestW.y], torsoPts[2], torsoPts[3], [pelvisW.x, pelvisW.y + 1]], main[3]);
-    P.poly([torsoPts[0], torsoPts[1], [chestW.x - dir * (cw - 2), chestW.y], [pelvisW.x - dir * (pw - 1), pelvisW.y + 1]], main[1]);
+    // Lit front half (facing side).
+    P.poly([
+      [chestW.x, chestW.y], torsoPts[1], torsoPts[2], torsoPts[3],
+      [pelvisW.x, pelvisW.y + 1], [midX, midY],
+    ], main[3]);
+    // Shadow strip on the back edge.
+    P.poly([
+      torsoPts[0], [chestW.x - dir * (cwT - 4), chestW.y],
+      [midX - dir * (mw - 3), midY], [pelvisW.x - dir * (pw - 2), pelvisW.y + 1], torsoPts[4], torsoPts[5],
+    ], main[1]);
     P.polyOutline(torsoPts, OUT);
-    if (!rig.bulky) { P.disc(chestW.x - dir * cw, chestW.y + 2, 7, OUT);
-    P.disc(chestW.x - dir * cw, chestW.y + 2, 6, main[2]);
-    P.disc(chestW.x + dir * cw, chestW.y + 2, 7, OUT);
-    P.disc(chestW.x + dir * cw, chestW.y + 2, 6, main[3]); }
+    // Shoulder caps at the real shoulder joints so arms grow
+    // out of the torso, not beside it.
+    const shB = w(armB.sh);
+    const shF = w(armF.sh);
+    P.disc(shB.x, shB.y, 6, OUT);
+    P.disc(shB.x, shB.y, 4, main[2]);
+    P.disc(shF.x, shF.y, 6, OUT);
+    P.disc(shF.x, shF.y, 4, main[3]);
     // Rim light on the sun side (front edge).
-    P.line(chestW.x + dir * cw, chestW.y, pelvisW.x + dir * pw, pelvisW.y + 1, main[3]);
+    P.line(chestW.x + dir * cwT, chestW.y, midX + dir * mw, midY, main[3]);
+    P.line(midX + dir * mw, midY, pelvisW.x + dir * (pw + 1), pelvisW.y + 1, main[3]);
 
     if (rig.bulky) {
-      // Pauldron, three armour bands, tassets.
-      const shF = w(armF.sh);
-      P.disc(shF.x, shF.y, 8, OUT);
-      P.disc(shF.x, shF.y, 6, metal[2]);
-      P.px(shF.x - 1, shF.y - 1, metal[3]);
+      // Layered pauldrons, chest plate with ridge, three
+      // tapered armour bands, tassets with trim.
+      for (const shP of [shB, shF]) {
+        P.disc(shP.x, shP.y, 9, OUT);
+        P.disc(shP.x, shP.y, 7, metal[1]);
+        P.disc(shP.x, shP.y - 2, 5, metal[2]);
+        P.px(shP.x - 2, shP.y - 4, metal[3]);
+        P.px(shP.x + 2, shP.y - 3, metal[3]);
+      }
+      // Chest plate inset.
+      const plateTop = chestW.y + 4;
+      const plateBot = Math.round(lerp(chestW.y, pelvisW.y, 0.38));
+      P.poly([
+        [chestW.x - dir * (cwT - 8), plateTop], [chestW.x + dir * (cwT - 8), plateTop],
+        [midX + dir * (mw - 6), plateBot], [midX - dir * (mw - 6), plateBot],
+      ], metal[1]);
+      P.polyOutline([
+        [chestW.x - dir * (cwT - 8), plateTop], [chestW.x + dir * (cwT - 8), plateTop],
+        [midX + dir * (mw - 6), plateBot], [midX - dir * (mw - 6), plateBot],
+      ], metal[0]);
+      P.line(chestW.x, plateTop + 1, midX, plateBot - 1, metal[2]);
+      P.line(chestW.x - dir * 8, plateTop + 6, chestW.x - dir * 3, plateTop + 9, metal[2]);
+      P.line(chestW.x + dir * 8, plateTop + 6, chestW.x + dir * 3, plateTop + 9, metal[2]);
       for (let i = 0; i < 3; i++) {
-        const k = 0.18 + i * 0.26;
-        const cx = Math.round(lerp(chestW.x, pelvisW.x, k));
-        const cy = Math.round(lerp(chestW.y, pelvisW.y, k));
-        const wHalf = Math.round(lerp(cw, pw, k)) - 1;
-        P.poly([[cx - wHalf, cy], [cx + wHalf, cy], [cx + wHalf, cy + 3], [cx - wHalf, cy + 3]], metal[0]);
-        P.line(cx - wHalf + 1, cy + 1, cx + wHalf - 1, cy + 1, i === 1 ? c.trim : metal[2]);
+        const k0 = 0.44 + i * 0.17;
+        const k1 = k0 + 0.165;
+        const cx0 = Math.round(lerp(chestW.x, pelvisW.x, k0));
+        const cy0 = Math.round(lerp(chestW.y, pelvisW.y, k0));
+        const cx1 = Math.round(lerp(chestW.x, pelvisW.x, k1));
+        const cy1 = Math.round(lerp(chestW.y, pelvisW.y, k1));
+        const w0 = Math.round(lerp(cwT, pw + 1, k0)) - 2;
+        const w1 = Math.round(lerp(cwT, pw + 1, k1)) - 2;
+        P.poly([
+          [cx0 - dir * w0, cy0], [cx0 + dir * w0, cy0],
+          [cx1 + dir * w1, cy1], [cx1 - dir * w1, cy1],
+        ], metal[1]);
+        P.line(cx0 - dir * (w0 - 1), cy0 + 1, cx0 + dir * (w0 - 1), cy0 + 1, i === 1 ? c.trim : metal[2]);
+        P.line(cx1 - dir * (w1 - 1), cy1 - 1, cx1 + dir * (w1 - 1), cy1 - 1, metal[0]);
       }
       for (const sgn of [-1, 0, 1]) {
+        const tx = pelvisW.x + sgn * 8;
         P.poly([
-          [pelvisW.x + sgn * 6 - 4, pelvisW.y + 1], [pelvisW.x + sgn * 6 + 4, pelvisW.y + 1],
-          [pelvisW.x + sgn * 6 + 2 + sway, pelvisW.y + 12], [pelvisW.x + sgn * 6 - 2 + sway, pelvisW.y + 12],
+          [tx - 5, pelvisW.y + 1], [tx + 5, pelvisW.y + 1],
+          [tx + 3 + sway, pelvisW.y + 13], [tx - 3 + sway, pelvisW.y + 13],
         ], metal[1]);
+        P.polyOutline([
+          [tx - 5, pelvisW.y + 1], [tx + 5, pelvisW.y + 1],
+          [tx + 3 + sway, pelvisW.y + 13], [tx - 3 + sway, pelvisW.y + 13],
+        ], OUT);
+        P.line(tx - 3 + sway, pelvisW.y + 11, tx + 3 + sway, pelvisW.y + 11, c.trim);
       }
     } else {
-      // Vest shadow, diagonal sash, sarong skirt with folds.
-      P.poly([torsoPts[0], torsoPts[1], [chestW.x, chestW.y], [pelvisW.x, pelvisW.y + 1]], main[1]);
-      P.thickLine(chestW.x - dir * cw, chestW.y + 2, chestW.x + dir * cw, chestW.y + 5, 1, light[2]);
-      const hemY = pelvisW.y + 14;
+      // Open vest over a skin chest, wide diagonal sash with
+      // folds, sarong skirt flaring to a gold hem.
+      const chestMidY = Math.round(lerp(chestW.y, pelvisW.y, 0.30));
       P.poly([
-        [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
+        [chestW.x - dir * 5, chestW.y + 2], [chestW.x + dir * 5, chestW.y + 2],
+        [chestW.x + dir * 1, chestMidY],
+      ], skin[2]);
+      P.line(chestW.x - dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[0]);
+      P.line(chestW.x + dir * 5, chestW.y + 2, chestW.x + dir * 1, chestMidY, main[0]);
+      P.px(chestW.x + dir * 2, chestW.y + 6, skin[3]);
+      // Sash: diagonal band across the torso.
+      const sTop = { x: chestW.x - dir * (cwT - 2), y: chestW.y + 6 };
+      const sBot = { x: pelvisW.x + dir * (pw - 2), y: pelvisW.y - 4 };
+      segPart(sTop, sBot, 0, 1, 4, 4, light[2]);
+      segPart(sTop, sBot, 0, 1, 2, 2, light[3], false);
+      segPart(sTop, sBot, 0.3, 0.36, 4, 4, light[0], false);
+      segPart(sTop, sBot, 0.62, 0.68, 4, 4, light[0], false);
+      // Sarong skirt.
+      const hemY = pelvisW.y + 14;
+      const sarong = [
+        [pelvisW.x - pw, pelvisW.y], [pelvisW.x + pw, pelvisW.y],
         [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
-      ], light[1]);
-      P.polyOutline([
-        [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
-        [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
-      ], OUT);
-      for (const fx of [-4, 0, 4]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 1, light[0]);
-      P.rect(pelvisW.x - pw - 1, pelvisW.y - 1, (pw + 1) * 2, 3, c.trim);
+      ];
+      P.poly(sarong, light[1]);
+      P.poly([
+        [pelvisW.x, pelvisW.y], sarong[1], sarong[2], [pelvisW.x + sway, hemY],
+      ], light[2]);
+      P.polyOutline(sarong, OUT);
+      for (const fx of [-7, -2, 3, 8]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 2, light[0]);
+      P.line(pelvisW.x - pw - 1 + sway, hemY - 2, pelvisW.x + pw + 1 + sway, hemY - 2, c.trim);
+      P.rect(pelvisW.x - pw - 2, pelvisW.y - 1, (pw + 2) * 2, 3, c.trim);
     }
     // Belt and buckle.
-    P.rect(pelvisW.x - pw, pelvisW.y - 1, pw * 2, 4, ramp.wood[1]);
-    P.rect(pelvisW.x - 2, pelvisW.y - 1, 5, 4, c.trim);
-    // Neck.
-    limb(chestW, w(neck), 2, skin, 1);
+    P.poly([
+      [pelvisW.x - pw - 1, pelvisW.y - 2], [pelvisW.x + pw + 1, pelvisW.y - 2],
+      [pelvisW.x + pw + 1, pelvisW.y + 2], [pelvisW.x - pw - 1, pelvisW.y + 2],
+    ], ramp.wood[1]);
+    P.rect(pelvisW.x - 3, pelvisW.y - 2, 6, 4, c.trim);
+    P.px(pelvisW.x, pelvisW.y, ramp.wood[0]);
+    // Neck: thick segment from chest up into the head disc so
+    // the head never floats.
+    const headW = w(head);
+    segDraw(chestW, { x: headW.x, y: headW.y + 7 }, 4.8, 4.2, skin, 1);
 
-    // Front leg.
-    limb(w(legF.hip), w(legF.knee), 2, pants, 2);
-    limb(w(legF.knee), w(legF.ank), 1, pants, 2);
+    // Front leg: thigh, shin, pant flare at the ankle.
+    segDraw(w(legF.hip), w(legF.knee), 7.0, 5.0, pants, 2);
+    segDraw(w(legF.knee), w(legF.ank), 5.0, 3.6, pants, 2);
+    segPart(w(legF.knee), w(legF.ank), 0.68, 1.0, 3.8, 5.4, pants[2]);
     shoe(w(legF.ank), ramp.wood, dir);
     const move = f.state === STATE.ATTACK ? f.attack : null;
     const active = move && f.stateT >= move.startup && f.stateT < move.startup + move.active;
@@ -381,9 +509,11 @@ export function createRenderer(canvas) {
     // Head.
     drawHead(f, w(head), skin, ramp, c, sway);
 
-    // Front arm, block shield, weapon, fist.
-    limb(w(armF.sh), w(armF.el), 1, main, 2);
-    limb(w(armF.el), w(armF.wr), 1, skin, 2);
+    // Front arm: sleeved upper arm, skin forearm, cuff at wrist.
+    segDraw(w(armF.sh), w(armF.el), 4.6, 3.6, main, 2);
+    segPart(w(armF.sh), w(armF.el), 0.78, 1.0, 3.6, 3.4, main[3]);
+    segDraw(w(armF.el), w(armF.wr), 3.4, 2.6, skin, 2);
+    segPart(w(armF.el), w(armF.wr), 0.72, 0.95, 3.4, 3.2, light[2]);
     if (f.blocking || f.state === STATE.BLOCKSTUN) {
       P.ellipseOutline(chestW.x + dir * 22, chestW.y + 14, 8, 28, '#b4f5ff');
       P.ellipse(chestW.x + dir * 22, chestW.y + 14, 6, 24, '#2a7d94');
@@ -397,45 +527,96 @@ export function createRenderer(canvas) {
 
   function drawHead(f, head, skin, ramp, c, sway) {
     const { x, y } = head;
-    const r = 11;
+    const r = 13;
     const dir = f.facing;
+    const hurt = f.state === STATE.HITSTUN;
+    // Face: skull disc, jaw shadow, ear, cheek light.
     P.disc(x, y, r + 1, OUT);
     P.disc(x, y, r, skin[2]);
-    P.disc(x - dir * 5, y + 5, 5, skin[1]);
-    P.px(x + dir * 3, y - 5, skin[3]);
-    P.px(x + dir * 5, y - 3, skin[3]);
-    const hurt = f.state === STATE.HITSTUN;
-    // Eye, brow, mouth: single pixels read at this size.
-    P.rect(x + dir * 4, y - 1, 3, 3, '#ffffff');
-    P.rect(x + dir * 7, y - 1, 3, 3, '#160f20');
-    P.line(x + dir * 3, y - 5 + (hurt ? 2 : 0), x + dir * 8, y - 5, '#160f20');
-    if (hurt) P.line(x + dir * 5, y + 8, x + dir * 8, y + 6, '#160f20');
-    else { P.rect(x + dir * 5, y + 7, 3, 2, '#160f20'); P.rect(x + dir * 8, y + 6, 2, 2, '#160f20'); }
-    if (f.id === 'keris') {
-      // Udeng head wrap: cap, gold band, knot, swaying tail.
-      P.poly([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], ramp.clothMain[2]);
-      P.polyOutline([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], OUT);
-      P.rect(x - r, y - 5, r * 2 + 1, 3, c.trim);
-      P.disc(x - 3, y - r - 3, 5, ramp.clothMain[3]);
-      P.poly([
-        [x - dir * (r + 2), y - 2], [x - dir * (r + 8) + sway, y + 8],
-        [x - dir * (r + 2) + sway, y + 16], [x - dir * r, y + 2],
-      ], ramp.clothMain[2]);
-      P.rect(x - dir * r, y, 5, 6, ramp.hair[1]);
+    P.disc(x - dir * 6, y + 6, 6, skin[1]);
+    P.disc(x + dir * 6, y + 4, 4, skin[3]);
+    P.disc(x - dir * 10, y + 1, 3, skin[1]);
+    P.px(x - dir * 10, y + 1, skin[0]);
+    // Eye with white, pupil and glint; angled brow; nose; mouth.
+    P.rect(x + dir * 4, y - 2, 5, 4, '#ffffff');
+    P.rect(x + dir * 7, y - 2, 3, 4, '#160f20');
+    P.px(x + dir * 5, y - 1, '#ffffff');
+    P.line(x + dir * 3, y - 6 + (hurt ? 2 : 0), x + dir * 9, y - 7 + (hurt ? 1 : 0), '#160f20');
+    P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[0]);
+    if (hurt) {
+      P.line(x + dir * 5, y + 10, x + dir * 9, y + 8, '#160f20');
+      P.line(x + dir * 5, y + 8, x + dir * 9, y + 10, '#160f20');
     } else {
-      // Helmet: dome, shine, trim band, crest, cheek guards.
-      P.disc(x, y - 3, r + 2, ramp.metal[2]);
-      P.rect(x - r - 1, y, (r + 1) * 2, r, skin[2]);
+      P.line(x + dir * 5, y + 9, x + dir * 9, y + 9, '#160f20');
+      P.px(x + dir * 10, y + 8, '#160f20');
+    }
+    if (f.id === 'keris') {
+      // Udeng: wrapped cap with diagonal folds, gold band,
+      // front knot, swaying tail behind.
+      P.poly([
+        [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
+        [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
+      ], ramp.clothMain[2]);
+      P.polyOutline([
+        [x - r, y - 2], [x - r + 1, y - r + 2], [x - 5, y - r - 2],
+        [x + 6, y - r - 2], [x + r - 1, y - r + 2], [x + r, y - 2],
+      ], OUT);
+      P.line(x - r + 2, y - 6, x + r - 4, y - r + 1, ramp.clothMain[3]);
+      P.line(x - r + 4, y - 3, x + r - 2, y - r + 4, ramp.clothMain[1]);
+      P.rect(x - r, y - 5, r * 2 + 1, 3, c.trim);
+      P.rect(x - r, y - 5, r * 2 + 1, 1, '#fff3c4');
+      P.disc(x + dir * 4, y - r - 3, 5, OUT);
+      P.disc(x + dir * 4, y - r - 3, 4, ramp.clothMain[3]);
+      P.px(x + dir * 3, y - r - 4, '#fff3c4');
+      P.poly([
+        [x - dir * (r + 1), y - 3], [x - dir * (r + 9) + sway, y + 7],
+        [x - dir * (r + 4) + sway, y + 18], [x - dir * (r - 1), y + 3],
+      ], ramp.clothMain[2]);
+      P.line(x - dir * (r + 2), y, x - dir * (r + 5) + sway, y + 14, ramp.clothMain[1]);
+      P.rect(x - dir * r - 1, y - 1, 4, 7, ramp.hair[1]);
+    } else {
+      // Helmet: dome with ridge, tall crest, trim band,
+      // tapered cheek guards with rivets, metal shine.
+      P.disc(x, y - 4, r + 2, OUT);
+      P.disc(x, y - 4, r + 1, ramp.metal[2]);
+      P.rect(x - r - 1, y - 1, (r + 1) * 2, r + 2, skin[2]);
       P.disc(x, y, r, skin[2]);
-      P.disc(x - dir * 5, y + 5, 5, skin[1]);
-      P.rect(x + dir * 4, y - 1, 3, 3, '#ffffff');
-      P.rect(x + dir * 7, y - 1, 3, 3, '#160f20');
-      P.px(x + dir * 2, y - 6, ramp.metal[3]);
-      P.px(x + dir * 4, y - 4, ramp.metal[3]);
-      P.rect(x - r - 2, y - 2, (r + 2) * 2, 2, c.trim);
-      P.poly([[x - 2, y - r - 6], [x + 2, y - r - 6], [x + 2, y - r], [x - 2, y - r]], c.main);
-      P.rect(x - r - 2, y, 5, 11, ramp.metal[1]);
-      P.rect(x + r - 3, y, 5, 11, ramp.metal[1]);
+      P.disc(x - dir * 6, y + 6, 6, skin[1]);
+      P.rect(x + dir * 4, y - 2, 5, 4, '#ffffff');
+      P.rect(x + dir * 7, y - 2, 3, 4, '#160f20');
+      P.px(x + dir * 5, y - 1, '#ffffff');
+      P.line(x + dir * 3, y - 6, x + dir * 9, y - 7, '#160f20');
+      P.line(x + dir * 10, y + 1, x + dir * 9, y + 4, skin[0]);
+      P.line(x + dir * 5, y + 9, x + dir * 9, y + 9, '#160f20');
+      // Dome shading + ridge + shine.
+      P.disc(x - dir * 6, y - 8, 6, ramp.metal[1]);
+      P.line(x - dir * 10, y - 10, x + dir * 8, y - 13, ramp.metal[3]);
+      P.px(x + dir * 2, y - 12, ramp.metal[3]);
+      P.px(x + dir * 4, y - 10, ramp.metal[3]);
+      P.rect(x - r - 2, y - 3, (r + 2) * 2, 3, c.trim);
+      P.rect(x - r - 2, y - 3, (r + 2) * 2, 1, '#dffbff');
+      // Crest: mohawk fin along the dome.
+      P.poly([
+        [x - 3, y - r - 9], [x + 3, y - r - 9], [x + 3, y - r - 1], [x - 3, y - r - 1],
+      ], c.main);
+      P.polyOutline([
+        [x - 3, y - r - 9], [x + 3, y - r - 9], [x + 3, y - r - 1], [x - 3, y - r - 1],
+      ], OUT);
+      P.line(x, y - r - 8, x, y - r - 2, c.trim);
+      // Cheek guards.
+      for (const sgn of [-1, 1]) {
+        const gx = x + sgn * (r - 1);
+        P.poly([
+          [gx - 3, y - 1], [gx + 3, y - 1],
+          [gx + 2, y + 11], [gx - 2, y + 11],
+        ], ramp.metal[1]);
+        P.polyOutline([
+          [gx - 3, y - 1], [gx + 3, y - 1],
+          [gx + 2, y + 11], [gx - 2, y + 11],
+        ], OUT);
+        P.px(gx, y + 3, ramp.metal[3]);
+        P.px(gx, y + 8, ramp.metal[0]);
+      }
     }
   }
 
@@ -446,14 +627,14 @@ export function createRenderer(canvas) {
     const S = 1.9;
     const X = (n) => Math.round(lx + dir * n * S);
     const Y = (n) => Math.round(gy + n * S);
-    const seg = (x1, y1, x2, y2, wdt, r, tone) => limb({ x: X(x1), y: Y(y1) }, { x: X(x2), y: Y(y2) }, wdt, r, tone);
-    seg(-16, -8, -34, -6, 2, pants, 1);
-    seg(-34, -6, -50, -4, 1, pants, 2);
+    const dseg = (x1, y1, x2, y2, wA, wB, r, tone) => segDraw({ x: X(x1), y: Y(y1) }, { x: X(x2), y: Y(y2) }, wA, wB, r, tone);
+    dseg(-16, -8, -34, -6, 5.4, 3.8, pants, 1);
+    dseg(-34, -6, -50, -4, 4.0, 2.8, pants, 2);
     shoe({ x: X(-52), y: Y(-1) }, ramp.wood, -dir);
-    seg(-14, -12, -30, -12, 2, pants, 2);
-    seg(-30, -12, -46, -10, 1, pants, 2);
+    dseg(-14, -12, -30, -12, 6.0, 4.2, pants, 2);
+    dseg(-30, -12, -46, -10, 4.4, 3.0, pants, 2);
     shoe({ x: X(-48), y: Y(-4) }, ramp.wood, -dir);
-    P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(20), Y(-4)], [X(-18), Y(-4)]], main[2]);
+    P.poly([[X(-20), Y(-15)], [X(18), Y(-17)], [X(20), Y(-5)], [X(-18), Y(-4)]], main[2]);
     P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(18), Y(-12)], [X(-18), Y(-12)]], main[3]);
     if (f.id === 'gerbang') {
       P.poly([[X(-8), Y(-16)], [X(14), Y(-16)], [X(14), Y(-6)], [X(-8), Y(-6)]], metal[1]);
@@ -461,8 +642,8 @@ export function createRenderer(canvas) {
     } else {
       P.poly([[X(-10), Y(-16)], [X(10), Y(-16)], [X(10), Y(-10)], [X(-10), Y(-10)]], ramp.clothLight[1]);
     }
-    seg(12, -14, 24, -8, 1, main, 1);
-    seg(24, -8, 34, -10, 1, skin, 2);
+    dseg(12, -14, 24, -8, 4.2, 3.2, main, 1);
+    dseg(24, -8, 34, -10, 3.0, 2.4, skin, 2);
     fist({ x: X(36), y: Y(-5) }, skin);
     const hx = X(30);
     const hy = Y(-5);
