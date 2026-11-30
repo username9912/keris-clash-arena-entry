@@ -129,7 +129,7 @@ function spawnProjectile(ownerFighter, move) {
   const dir = ownerFighter.facing;
   game.projectiles.push({
     x: ownerFighter.x + dir * 60,
-    y: FIELD.groundY - ownerFighter.y - 118,
+    y: FIELD.groundY - ownerFighter.y - 225,
     vx: dir * move.projSpeed,
     owner: ownerFighter.side,
     size: move.projSize,
@@ -174,14 +174,14 @@ function resolveHit(attacker, defender, move, atX, atY) {
   if (blocked) {
     game.hitstop = FEEL.hitstopBlock;
     burst(atX, atY, '#7be0ff', 10, 0.8);
-    damageNumber(defender.x, FIELD.groundY - defender.y - 210, `CHIP ${move.chip}`, '#ffffff', false);
+    damageNumber(defender.x, FIELD.groundY - defender.y - 385, `CHIP ${move.chip}`, '#ffffff', false);
     audio.block();
   } else {
     game.hitstop = heavy ? FEEL.hitstopHeavy : FEEL.hitstopLight;
     game.shake = Math.max(game.shake, heavy ? FEEL.shakeHeavy : FEEL.shakeHit);
     game.flash = FEEL.flashFrames;
     burst(atX, atY, '#ffd166', heavy ? 22 : 13, heavy ? 1.5 : 1);
-    damageNumber(defender.x, FIELD.groundY - defender.y - 215, String(move.damage), heavy ? '#ffd166' : '#fff6e8', heavy);
+    damageNumber(defender.x, FIELD.groundY - defender.y - 395, String(move.damage), heavy ? '#ffd166' : '#fff6e8', heavy);
     audio.hit(heavy);
     if (move.kind === 'grab') audio.grab();
   }
@@ -347,7 +347,7 @@ function updateFight() {
         const box = attackBox(attacker);
         if (box && boxesOverlap(box, hurtbox(defender))) {
           attacker.attackHitDone = true;
-          resolveHit(attacker, defender, move, defender.x, FIELD.groundY - defender.y - 120);
+          resolveHit(attacker, defender, move, defender.x, FIELD.groundY - defender.y - 230);
         }
       }
     }

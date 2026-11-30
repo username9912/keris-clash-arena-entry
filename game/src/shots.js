@@ -48,19 +48,19 @@ export function stageShot(game, name, seed) {
     b.flash = 2;
     a.combo = 7;
     a.comboTimer = 60;
-    game.projectiles.push({ x: 640, y: FIELD.groundY - 120, vx: 0, owner: 1, size: 22, move: null, life: 99 });
-    burst(game, 700, FIELD.groundY - 130, '#ffd166', 26, seed);
-    burst(game, 640, FIELD.groundY - 120, '#4fd8e8', 18, seed + 7);
-    game.rings.push({ x: 690, y: FIELD.groundY - 128, radius: 44, life: 12, maxLife: 16, color: '#fff6e8' });
-    game.damageNumbers.push({ x: 780, y: FIELD.groundY - 220, text: '120', life: 40, big: true, color: '#ffd166' });
-    game.banner = { text: 'SPECIAL CLASH', sub: 'Round 3, next hit takes the match', life: 60, size: 72, color: '#ffd166', y: 280 };
+    game.projectiles.push({ x: 640, y: FIELD.groundY - 230, vx: 0, owner: 1, size: 22, move: null, life: 99 });
+    burst(game, 700, FIELD.groundY - 240, '#ffd166', 26, seed);
+    burst(game, 640, FIELD.groundY - 230, '#4fd8e8', 18, seed + 7);
+    game.rings.push({ x: 690, y: FIELD.groundY - 238, radius: 44, life: 12, maxLife: 16, color: '#fff6e8' });
+    game.damageNumbers.push({ x: 870, y: FIELD.groundY - 300, text: '120', life: 40, big: true, color: '#ffd166' });
+    game.banner = { text: 'SPECIAL CLASH', sub: 'Round 3, next hit takes the match', life: 60, size: 72, color: '#ffd166', y: 205 };
     game.flash = 1;
   } else if (name === 'select') {
     game.screen = 'select';
     game.round = 1;
     game.timer = ROUND.seconds;
-    place(a, 555, ROUND.maxHp, 0, 0);
-    place(b, 725, ROUND.maxHp, 0, 0);
+    place(a, 525, ROUND.maxHp, 0, 0);
+    place(b, 755, ROUND.maxHp, 0, 0);
     a.facing = 1;
     b.facing = -1;
     a.showName = false;
@@ -75,9 +75,9 @@ export function stageShot(game, name, seed) {
     b.facing = -1;
     startAttack(b, 'special');
     b.stateT = b.attack.startup + 1;
-    game.projectiles.push({ x: 560, y: FIELD.groundY - 118, vx: 0, owner: 1, size: 22, move: null, life: 99 });
+    game.projectiles.push({ x: 560, y: FIELD.groundY - 228, vx: 0, owner: 1, size: 22, move: null, life: 99 });
     b.chipHp = 760;
-    burst(game, 560, FIELD.groundY - 118, '#4fd8e8', 12, seed + 3);
+    burst(game, 560, FIELD.groundY - 228, '#4fd8e8', 12, seed + 3);
     game.damageNumbers.push({ x: 900, y: FIELD.groundY - 230, text: 'CHIP 18', life: 40, big: false, color: '#ffffff' });
   } else if (name === 'winner') {
     game.screen = 'matchEnd';
@@ -94,8 +94,8 @@ export function stageShot(game, name, seed) {
     b.hp = 0;
     b.chipHp = 0;
     game.matchWinner = a;
-    burst(game, 520, FIELD.groundY - 190, '#ffd166', 20, seed + 5);
-    game.banner = { text: 'K.O.', sub: '', life: 60, size: 84, color: '#ff6b6b', y: 400 };
+    burst(game, 520, FIELD.groundY - 350, '#ffd166', 20, seed + 5);
+    game.banner = { text: 'K.O.', sub: '', life: 60, size: 72, color: '#ff6b6b', y: 475 };
   } else {
     game.screen = 'fight';
     place(a, 420, ROUND.maxHp, 20, 0);

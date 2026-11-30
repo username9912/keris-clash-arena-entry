@@ -121,12 +121,12 @@ function currentPose(f) {
 function solveRig(f, p) {
   const bulky = f.def.build === 'bulky';
   const seg = bulky
-    ? { thigh: 46, shin: 44, upperArm: 36, foreArm: 32, torso: 56, headR: 18, chestHalf: 17, waistHalf: 13 }
-    : { thigh: 44, shin: 42, upperArm: 34, foreArm: 30, torso: 52, headR: 16, chestHalf: 14, waistHalf: 10 };
-  const pelvis = { x: p.pelvis[0], y: -p.pelvis[1] };
+    ? { thigh: 76, shin: 72, upperArm: 66, foreArm: 58, torso: 128, headR: 40, chestHalf: 50, waistHalf: 38 }
+    : { thigh: 72, shin: 68, upperArm: 62, foreArm: 54, torso: 120, headR: 36, chestHalf: 40, waistHalf: 30 };
+  const pelvis = { x: p.pelvis[0] * 1.55, y: -p.pelvis[1] * 1.55 };
   const leanDir = { x: Math.sin(p.lean), y: -Math.cos(p.lean) };
   const chest = { x: pelvis.x + leanDir.x * seg.torso, y: pelvis.y + leanDir.y * seg.torso };
-  const neck = { x: chest.x + leanDir.x * 10, y: chest.y + leanDir.y * 10 };
+  const neck = { x: chest.x + leanDir.x * 12, y: chest.y + leanDir.y * 12 };
   const headDir = { x: Math.sin(p.lean + p.headTilt), y: -Math.cos(p.lean + p.headTilt) };
   const head = { x: neck.x + headDir.x * seg.headR * 0.85, y: neck.y + headDir.y * seg.headR * 0.85, r: seg.headR };
   const perp = { x: Math.cos(p.lean), y: Math.sin(p.lean) };
@@ -222,12 +222,13 @@ export function createRenderer(canvas) {
   // Logical joint -> low-res world point for fighter f.
   function W(f, j) {
     return {
-      x: Math.round(f.x / 4) + f.facing * Math.round(j.x / 4),
-      y: LOW_GROUND - Math.round(f.y / 4) + Math.round(j.y / 4),
+      x: Math.round(f.x / 2) + f.facing * Math.round(j.x / 2),
+      y: LOW_GROUND - Math.round(f.y / 2) + Math.round(j.y / 2),
     };
   }
 
   function limb(a, b, w, ramp, tone) {
+    w = w * 3;
     P.thickLine(a.x, a.y, b.x, b.y, w + 1, OUT);
     P.thickLine(a.x, a.y, b.x, b.y, w, ramp[tone]);
     const dx = b.x - a.x;
@@ -240,7 +241,7 @@ export function createRenderer(canvas) {
   }
 
   function fist(p, ramp, big = false) {
-    const r = big ? 2 : 1;
+    const r = big ? 4 : 2;
     P.disc(p.x, p.y, r + 1, OUT);
     P.disc(p.x, p.y, r, ramp[2]);
     P.px(p.x - 1, p.y - 1, ramp[3]);
@@ -248,10 +249,10 @@ export function createRenderer(canvas) {
 
   function shoe(p, ramp, dir) {
     P.poly([
-      [p.x - 2 * dir, p.y - 2], [p.x + 4 * dir, p.y - 2],
-      [p.x + 5 * dir, p.y], [p.x - 2 * dir, p.y],
+      [p.x - 4 * dir, p.y - 4], [p.x + 8 * dir, p.y - 4],
+      [p.x + 10 * dir, p.y], [p.x - 4 * dir, p.y],
     ], ramp[1]);
-    P.line(p.x - 2 * dir, p.y - 1, p.x + 4 * dir, p.y - 1, ramp[3]);
+    P.line(p.x - 4 * dir, p.y - 2, p.x + 8 * dir, p.y - 2, ramp[3]);
   }
 
   function drawFighter(f) {
@@ -260,12 +261,12 @@ export function createRenderer(canvas) {
     const dir = f.facing;
     const ko = f.state === STATE.KO || (f.state === STATE.KNOCKDOWN && f.hp <= 0);
     const down = f.state === STATE.KNOCKDOWN;
-    const lx = Math.round(f.x / 4);
-    const feetY = LOW_GROUND - Math.round(f.y / 4);
+    const lx = Math.round(f.x / 2);
+    const feetY = LOW_GROUND - Math.round(f.y / 2);
 
     const shadowScale = Math.max(0.35, 1 - f.y / 260);
-    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 4 * (ko || down ? 1.9 : 1.05) * shadowScale), Math.max(1, Math.round(2.5 * shadowScale)), '#0d0616');
-    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 4 * (ko || down ? 1.3 : 0.7) * shadowScale), 1, '#1d1230');
+    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 2 * (ko || down ? 1.9 : 1.05) * shadowScale), Math.max(1, Math.round(2.5 * shadowScale)), '#0d0616');
+    P.ellipse(lx, LOW_GROUND + 2, Math.round(f.def.width / 2 * (ko || down ? 1.3 : 0.7) * shadowScale), 1, '#1d1230');
 
     const flashWhite = f.flash > 0;
     const lift = (r) => [r[3], r[3], r[3], r[3]];
@@ -291,8 +292,8 @@ export function createRenderer(canvas) {
       if (squash) p.y += 1;
       return p;
     };
-    const pw = Math.round((seg.waistHalf + 4) / 4);
-    const cw = Math.round((seg.chestHalf + 5) / 4);
+    const pw = Math.round((seg.waistHalf + 8) / 2);
+    const cw = Math.round((seg.chestHalf + 10) / 2);
 
     // Back arm and leg (darker tones).
     limb(w(armB.sh), w(armB.el), 1, main, 1);
@@ -315,50 +316,54 @@ export function createRenderer(canvas) {
     P.poly([[chestW.x, chestW.y], torsoPts[2], torsoPts[3], [pelvisW.x, pelvisW.y + 1]], main[3]);
     P.poly([torsoPts[0], torsoPts[1], [chestW.x - dir * (cw - 2), chestW.y], [pelvisW.x - dir * (pw - 1), pelvisW.y + 1]], main[1]);
     P.polyOutline(torsoPts, OUT);
+    if (!rig.bulky) { P.disc(chestW.x - dir * cw, chestW.y + 2, 7, OUT);
+    P.disc(chestW.x - dir * cw, chestW.y + 2, 6, main[2]);
+    P.disc(chestW.x + dir * cw, chestW.y + 2, 7, OUT);
+    P.disc(chestW.x + dir * cw, chestW.y + 2, 6, main[3]); }
     // Rim light on the sun side (front edge).
     P.line(chestW.x + dir * cw, chestW.y, pelvisW.x + dir * pw, pelvisW.y + 1, main[3]);
 
     if (rig.bulky) {
       // Pauldron, three armour bands, tassets.
       const shF = w(armF.sh);
-      P.disc(shF.x, shF.y, 4, OUT);
-      P.disc(shF.x, shF.y, 3, metal[2]);
+      P.disc(shF.x, shF.y, 8, OUT);
+      P.disc(shF.x, shF.y, 6, metal[2]);
       P.px(shF.x - 1, shF.y - 1, metal[3]);
       for (let i = 0; i < 3; i++) {
         const k = 0.18 + i * 0.26;
         const cx = Math.round(lerp(chestW.x, pelvisW.x, k));
         const cy = Math.round(lerp(chestW.y, pelvisW.y, k));
         const wHalf = Math.round(lerp(cw, pw, k)) - 1;
-        P.poly([[cx - wHalf, cy], [cx + wHalf, cy], [cx + wHalf, cy + 2], [cx - wHalf, cy + 2]], metal[i === 1 ? 2 : 1]);
-        P.line(cx - wHalf + 1, cy + 1, cx + wHalf - 1, cy + 1, i === 1 ? c.trim : metal[0]);
+        P.poly([[cx - wHalf, cy], [cx + wHalf, cy], [cx + wHalf, cy + 3], [cx - wHalf, cy + 3]], metal[0]);
+        P.line(cx - wHalf + 1, cy + 1, cx + wHalf - 1, cy + 1, i === 1 ? c.trim : metal[2]);
       }
       for (const sgn of [-1, 0, 1]) {
         P.poly([
-          [pelvisW.x + sgn * 3 - 2, pelvisW.y + 1], [pelvisW.x + sgn * 3 + 2, pelvisW.y + 1],
-          [pelvisW.x + sgn * 3 + 1 + sway, pelvisW.y + 6], [pelvisW.x + sgn * 3 - 1 + sway, pelvisW.y + 6],
+          [pelvisW.x + sgn * 6 - 4, pelvisW.y + 1], [pelvisW.x + sgn * 6 + 4, pelvisW.y + 1],
+          [pelvisW.x + sgn * 6 + 2 + sway, pelvisW.y + 12], [pelvisW.x + sgn * 6 - 2 + sway, pelvisW.y + 12],
         ], metal[1]);
       }
     } else {
       // Vest shadow, diagonal sash, sarong skirt with folds.
       P.poly([torsoPts[0], torsoPts[1], [chestW.x, chestW.y], [pelvisW.x, pelvisW.y + 1]], main[1]);
       P.thickLine(chestW.x - dir * cw, chestW.y + 2, chestW.x + dir * cw, chestW.y + 5, 1, light[2]);
-      const hemY = pelvisW.y + 9;
+      const hemY = pelvisW.y + 14;
       P.poly([
         [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
         [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
-      ], light[2]);
+      ], light[1]);
       P.polyOutline([
         [pelvisW.x - pw - 1, pelvisW.y], [pelvisW.x + pw + 1, pelvisW.y],
         [pelvisW.x + pw + 2 + sway, hemY], [pelvisW.x - pw - 2 + sway, hemY],
       ], OUT);
-      for (const fx of [-2, 0, 2]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 1, light[0]);
-      P.rect(pelvisW.x - pw - 1, pelvisW.y - 1, (pw + 1) * 2, 2, c.trim);
+      for (const fx of [-4, 0, 4]) P.line(pelvisW.x + fx, pelvisW.y + 2, pelvisW.x + fx + sway, hemY - 1, light[0]);
+      P.rect(pelvisW.x - pw - 1, pelvisW.y - 1, (pw + 1) * 2, 3, c.trim);
     }
     // Belt and buckle.
-    P.rect(pelvisW.x - pw, pelvisW.y - 1, pw * 2, 2, ramp.wood[1]);
-    P.rect(pelvisW.x - 1, pelvisW.y - 1, 3, 2, c.trim);
+    P.rect(pelvisW.x - pw, pelvisW.y - 1, pw * 2, 4, ramp.wood[1]);
+    P.rect(pelvisW.x - 2, pelvisW.y - 1, 5, 4, c.trim);
     // Neck.
-    limb(chestW, w(neck), 1, skin, 1);
+    limb(chestW, w(neck), 2, skin, 1);
 
     // Front leg.
     limb(w(legF.hip), w(legF.knee), 2, pants, 2);
@@ -369,7 +374,7 @@ export function createRenderer(canvas) {
     if (move && move.id === 'kick' && active) {
       const hipW = w(legF.hip);
       for (let a = -0.6; a <= 0.3; a += 0.12) {
-        P.px(hipW.x + dir * Math.round(Math.cos(a) * 21), hipW.y + Math.round(Math.sin(a) * 21), '#fff6dc');
+        P.px(hipW.x + dir * Math.round(Math.cos(a) * 42), hipW.y + Math.round(Math.sin(a) * 42), '#fff6dc');
       }
     }
 
@@ -380,9 +385,9 @@ export function createRenderer(canvas) {
     limb(w(armF.sh), w(armF.el), 1, main, 2);
     limb(w(armF.el), w(armF.wr), 1, skin, 2);
     if (f.blocking || f.state === STATE.BLOCKSTUN) {
-      P.ellipseOutline(chestW.x + dir * 11, chestW.y + 7, 4, 14, '#b4f5ff');
-      P.ellipse(chestW.x + dir * 11, chestW.y + 7, 3, 12, '#2a7d94');
-      P.ellipseOutline(chestW.x + dir * 11, chestW.y + 7, 3, 12, '#4fd8e8');
+      P.ellipseOutline(chestW.x + dir * 22, chestW.y + 14, 8, 28, '#b4f5ff');
+      P.ellipse(chestW.x + dir * 22, chestW.y + 14, 6, 24, '#2a7d94');
+      P.ellipseOutline(chestW.x + dir * 22, chestW.y + 14, 6, 24, '#4fd8e8');
     }
     drawWeapon(f, ramp, c, w(armF.wr), armF.a2, active, sway);
     fist(w(armF.wr), skin, true);
@@ -392,83 +397,86 @@ export function createRenderer(canvas) {
 
   function drawHead(f, head, skin, ramp, c, sway) {
     const { x, y } = head;
-    const r = 4;
+    const r = 11;
     const dir = f.facing;
     P.disc(x, y, r + 1, OUT);
     P.disc(x, y, r, skin[2]);
-    P.disc(x - dir * 2, y + 2, 2, skin[1]);
-    P.px(x + dir * 1, y - 2, skin[3]);
-    P.px(x + dir * 2, y - 1, skin[3]);
+    P.disc(x - dir * 5, y + 5, 5, skin[1]);
+    P.px(x + dir * 3, y - 5, skin[3]);
+    P.px(x + dir * 5, y - 3, skin[3]);
     const hurt = f.state === STATE.HITSTUN;
     // Eye, brow, mouth: single pixels read at this size.
-    P.px(x + dir * 2, y, '#ffffff');
-    P.px(x + dir * 3, y, '#160f20');
-    P.line(x + dir * 1, y - 2 + (hurt ? 1 : 0), x + dir * 3, y - 2, '#160f20');
-    if (hurt) P.line(x + dir * 2, y + 3, x + dir * 3, y + 2, '#160f20');
-    else { P.px(x + dir * 2, y + 3, '#160f20'); P.px(x + dir * 3, y + 2, '#160f20'); }
+    P.rect(x + dir * 4, y - 1, 3, 3, '#ffffff');
+    P.rect(x + dir * 7, y - 1, 3, 3, '#160f20');
+    P.line(x + dir * 3, y - 5 + (hurt ? 2 : 0), x + dir * 8, y - 5, '#160f20');
+    if (hurt) P.line(x + dir * 5, y + 8, x + dir * 8, y + 6, '#160f20');
+    else { P.rect(x + dir * 5, y + 7, 3, 2, '#160f20'); P.rect(x + dir * 8, y + 6, 2, 2, '#160f20'); }
     if (f.id === 'keris') {
       // Udeng head wrap: cap, gold band, knot, swaying tail.
       P.poly([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], ramp.clothMain[2]);
       P.polyOutline([[x - r, y - 1], [x - r, y - r], [x + r, y - r], [x + r, y - 1]], OUT);
-      P.rect(x - r, y - 2, r * 2 + 1, 1, c.trim);
-      P.disc(x - 1, y - r - 1, 2, ramp.clothMain[3]);
+      P.rect(x - r, y - 5, r * 2 + 1, 3, c.trim);
+      P.disc(x - 3, y - r - 3, 5, ramp.clothMain[3]);
       P.poly([
-        [x - dir * (r + 1), y - 1], [x - dir * (r + 3) + sway, y + 3],
-        [x - dir * (r + 1) + sway, y + 6], [x - dir * r, y + 1],
+        [x - dir * (r + 2), y - 2], [x - dir * (r + 8) + sway, y + 8],
+        [x - dir * (r + 2) + sway, y + 16], [x - dir * r, y + 2],
       ], ramp.clothMain[2]);
-      P.rect(x - dir * r, y, 2, 2, ramp.hair[1]);
+      P.rect(x - dir * r, y, 5, 6, ramp.hair[1]);
     } else {
       // Helmet: dome, shine, trim band, crest, cheek guards.
-      P.disc(x, y - 1, r + 1, ramp.metal[2]);
+      P.disc(x, y - 3, r + 2, ramp.metal[2]);
       P.rect(x - r - 1, y, (r + 1) * 2, r, skin[2]);
       P.disc(x, y, r, skin[2]);
-      P.disc(x - dir * 2, y + 2, 2, skin[1]);
-      P.px(x + dir * 2, y, '#ffffff');
-      P.px(x + dir * 3, y, '#160f20');
-      P.px(x + dir * 1, y - 3, ramp.metal[3]);
-      P.px(x + dir * 2, y - 2, ramp.metal[3]);
-      P.rect(x - r - 1, y - 1, (r + 1) * 2, 1, c.trim);
-      P.poly([[x - 1, y - r - 3], [x + 1, y - r - 3], [x + 1, y - r], [x - 1, y - r]], c.main);
-      P.rect(x - r - 1, y, 2, 4, ramp.metal[1]);
-      P.rect(x + r - 1, y, 2, 4, ramp.metal[1]);
+      P.disc(x - dir * 5, y + 5, 5, skin[1]);
+      P.rect(x + dir * 4, y - 1, 3, 3, '#ffffff');
+      P.rect(x + dir * 7, y - 1, 3, 3, '#160f20');
+      P.px(x + dir * 2, y - 6, ramp.metal[3]);
+      P.px(x + dir * 4, y - 4, ramp.metal[3]);
+      P.rect(x - r - 2, y - 2, (r + 2) * 2, 2, c.trim);
+      P.poly([[x - 2, y - r - 6], [x + 2, y - r - 6], [x + 2, y - r], [x - 2, y - r]], c.main);
+      P.rect(x - r - 2, y, 5, 11, ramp.metal[1]);
+      P.rect(x + r - 3, y, 5, 11, ramp.metal[1]);
     }
   }
 
   function drawDownBody(f, ramp, c, skin, main, pants, metal, flashWhite) {
     const dir = f.facing;
-    const lx = Math.round(f.x / 4);
+    const lx = Math.round(f.x / 2);
     const gy = LOW_GROUND;
-    const seg = (x1, y1, x2, y2, wdt, r, tone) => limb({ x: lx + dir * x1, y: gy + y1 }, { x: lx + dir * x2, y: gy + y2 }, wdt, r, tone);
-    seg(-8, -4, -17, -3, 2, pants, 1);
-    seg(-17, -3, -25, -2, 1, pants, 2);
-    shoe({ x: lx - dir * 26, y: gy - 1 }, ramp.wood, -dir);
-    seg(-7, -6, -15, -6, 2, pants, 2);
-    seg(-15, -6, -23, -5, 1, pants, 2);
-    shoe({ x: lx - dir * 24, y: gy - 4 }, ramp.wood, -dir);
-    P.poly([[lx - dir * 10, gy - 8], [lx + dir * 9, gy - 8], [lx + dir * 10, gy - 2], [lx - dir * 9, gy - 2]], main[2]);
-    P.poly([[lx - dir * 10, gy - 8], [lx + dir * 9, gy - 8], [lx + dir * 9, gy - 6], [lx - dir * 9, gy - 6]], main[3]);
+    const S = 1.9;
+    const X = (n) => Math.round(lx + dir * n * S);
+    const Y = (n) => Math.round(gy + n * S);
+    const seg = (x1, y1, x2, y2, wdt, r, tone) => limb({ x: X(x1), y: Y(y1) }, { x: X(x2), y: Y(y2) }, wdt, r, tone);
+    seg(-16, -8, -34, -6, 2, pants, 1);
+    seg(-34, -6, -50, -4, 1, pants, 2);
+    shoe({ x: X(-52), y: Y(-1) }, ramp.wood, -dir);
+    seg(-14, -12, -30, -12, 2, pants, 2);
+    seg(-30, -12, -46, -10, 1, pants, 2);
+    shoe({ x: X(-48), y: Y(-4) }, ramp.wood, -dir);
+    P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(20), Y(-4)], [X(-18), Y(-4)]], main[2]);
+    P.poly([[X(-20), Y(-16)], [X(18), Y(-16)], [X(18), Y(-12)], [X(-18), Y(-12)]], main[3]);
     if (f.id === 'gerbang') {
-      P.poly([[lx - dir * 4, gy - 8], [lx + dir * 7, gy - 8], [lx + dir * 7, gy - 3], [lx - dir * 4, gy - 3]], metal[1]);
-      P.line(lx - dir * 4, gy - 6, lx + dir * 7, gy - 6, c.trim);
+      P.poly([[X(-8), Y(-16)], [X(14), Y(-16)], [X(14), Y(-6)], [X(-8), Y(-6)]], metal[1]);
+      P.line(X(-8), Y(-12), X(14), Y(-12), c.trim);
     } else {
-      P.poly([[lx - dir * 5, gy - 8], [lx + dir * 5, gy - 8], [lx + dir * 5, gy - 5], [lx - dir * 5, gy - 5]], ramp.clothLight[2]);
+      P.poly([[X(-10), Y(-16)], [X(10), Y(-16)], [X(10), Y(-10)], [X(-10), Y(-10)]], ramp.clothLight[1]);
     }
-    seg(6, -7, 12, -4, 1, main, 1);
-    seg(12, -4, 17, -5, 1, skin, 2);
-    fist({ x: lx + dir * 18, y: gy - 5 }, skin);
-    const hx = lx + dir * 15;
-    const hy = gy - 5;
-    P.disc(hx, hy, 5, OUT);
-    P.disc(hx, hy, 4, skin[2]);
-    P.line(hx + 1, hy - 1, hx + 3, hy + 1, '#160f20');
-    P.line(hx + 3, hy - 1, hx + 1, hy + 1, '#160f20');
+    seg(12, -14, 24, -8, 1, main, 1);
+    seg(24, -8, 34, -10, 1, skin, 2);
+    fist({ x: X(36), y: Y(-5) }, skin);
+    const hx = X(30);
+    const hy = Y(-5);
+    P.disc(hx, hy, 13, OUT);
+    P.disc(hx, hy, 11, skin[2]);
+    P.line(hx + 3, hy - 3, hx + 8, hy + 3, '#160f20');
+    P.line(hx + 8, hy - 3, hx + 3, hy + 3, '#160f20');
     if (f.id === 'keris') {
-      P.rect(hx - 4, hy - 4, 9, 2, main[2]);
+      P.rect(hx - 11, hy - 11, 22, 5, main[2]);
     } else {
-      P.disc(hx, hy - 1, 4, metal[2]);
-      P.rect(hx - 4, hy - 1, 9, 2, skin[2]);
+      P.disc(hx, hy - 3, 11, metal[2]);
+      P.rect(hx - 11, hy - 3, 22, 5, skin[2]);
     }
-    drawWeapon(f, ramp, c, { x: lx + dir * 18, y: gy - 5 }, Math.PI / 2, false, 0, true);
+    drawWeapon(f, ramp, c, { x: X(36), y: Y(-5) }, Math.PI / 2, false, 0, true);
     void flashWhite;
   }
 
@@ -488,24 +496,23 @@ export function createRenderer(canvas) {
       });
       if (active) {
         for (let a = -0.7; a <= 0.5; a += 0.15) {
-          P.px(handPos.x + dir * Math.round(Math.cos(a) * 14), handPos.y + Math.round(Math.sin(a) * 14), '#fff6dc');
+          P.px(handPos.x + dir * Math.round(Math.cos(a) * 28), handPos.y + Math.round(Math.sin(a) * 28), '#fff6dc');
         }
       }
-      // Carved handle, gold guard, wavy blade, centre ridge, glint.
-      const h0 = at(-3, 0); const h1 = at(1, 0);
-      P.thickLine(h0.x, h0.y, h1.x, h1.y, 1, ramp.wood[1]);
-      const g = at(2, 0);
-      P.rect(g.x - 1, g.y - 1, 2, 3, c.trim);
+      const h0 = at(-6, 0); const h1 = at(2, 0);
+      P.thickLine(h0.x, h0.y, h1.x, h1.y, 2, ramp.wood[1]);
+      const g = at(4, 0);
+      P.rect(g.x - 2, g.y - 2, 4, 6, c.trim);
       const blade = [];
-      for (let t = 3; t <= 19; t += 2) blade.push(at(t, Math.sin(t * 0.9) * 1.2 - 1));
-      for (let t = 19; t >= 3; t -= 2) blade.push(at(t, Math.sin(t * 0.9) * 1.2 + 1));
+      for (let t = 6; t <= 38; t += 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 - 2));
+      for (let t = 38; t >= 6; t -= 4) blade.push(at(t, Math.sin(t * 0.45) * 2.4 + 2));
       P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
       P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
-      for (let t = 4; t <= 18; t += 2) {
-        const p = at(t, Math.sin(t * 0.9) * 1.2);
+      for (let t = 8; t <= 36; t += 4) {
+        const p = at(t, Math.sin(t * 0.45) * 2.4);
         P.px(p.x, p.y, ramp.metal[1]);
       }
-      if (active) { const tip = at(19, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); }
+      if (active) { const tip = at(38, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#fff6dc'); P.px(tip.x - 1, tip.y, '#ffffff'); P.px(tip.x + 1, tip.y, '#ffffff'); }
     } else {
       let angle = dropped ? 0.05 : foreAngle - Math.PI / 2 + 0.1;
       if (!dropped && f.state === STATE.WIN) angle = -1.15;
@@ -518,26 +525,24 @@ export function createRenderer(canvas) {
         y: Math.round(handPos.y + dy * t + dx * dir * off),
       });
       if (active) {
-        const s0 = at(16, -2); const s1 = at(40, -2);
+        const s0 = at(32, -4); const s1 = at(80, -4);
         P.line(s0.x, s0.y, s1.x, s1.y, '#b4f5ff');
       }
-      const butt = at(-22, 0); const tipBase = at(28, 0);
-      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 1, ramp.wood[1]);
+      const butt = at(-44, 0); const tipBase = at(56, 0);
+      P.thickLine(butt.x, butt.y, tipBase.x, tipBase.y, 2, ramp.wood[1]);
       P.line(butt.x, butt.y - 1, tipBase.x, tipBase.y - 1, ramp.wood[3]);
-      const cap = at(-23, 0);
-      P.rect(cap.x - 1, cap.y - 1, 2, 3, ramp.metal[1]);
-      const collar = at(27, 0);
-      P.rect(collar.x - 1, collar.y - 1, 2, 3, c.trim);
-      // Leaf blade with centre ridge.
-      const blade = [at(28, -2), at(36, -1), at(42, 0), at(36, 1), at(28, 2), at(31, 0)];
+      const cap = at(-46, 0);
+      P.rect(cap.x - 2, cap.y - 2, 4, 6, ramp.metal[1]);
+      const collar = at(54, 0);
+      P.rect(collar.x - 2, collar.y - 2, 4, 6, c.trim);
+      const blade = [at(56, -4), at(72, -2), at(84, 0), at(72, 2), at(56, 4), at(62, 0)];
       P.poly(blade.map((p) => [p.x, p.y]), ramp.metal[3]);
       P.polyOutline(blade.map((p) => [p.x, p.y]), ramp.metal[0]);
-      const r0 = at(29, 0); const r1 = at(41, 0);
+      const r0 = at(58, 0); const r1 = at(82, 0);
       P.line(r0.x, r0.y, r1.x, r1.y, ramp.metal[1]);
-      if (active) { const tip = at(42, 0); P.px(tip.x, tip.y, '#ffffff'); }
-      // Tassel under the collar.
-      const t0 = at(26, 1);
-      P.poly([[t0.x, t0.y], [t0.x - dir * 3 + sway, t0.y + 5], [t0.x + dir * 1, t0.y + 4]], c.main);
+      if (active) { const tip = at(84, 0); P.px(tip.x, tip.y, '#ffffff'); P.px(tip.x, tip.y - 1, '#b4f5ff'); }
+      const t0 = at(52, 2);
+      P.poly([[t0.x, t0.y], [t0.x - dir * 6 + sway, t0.y + 10], [t0.x + dir * 2, t0.y + 8]], c.main);
     }
   }
 
@@ -546,9 +551,9 @@ export function createRenderer(canvas) {
       const color = p.owner === 0 ? '#ffb03a' : '#4fd8e8';
       const core = p.owner === 0 ? '#ffe9a8' : '#dffbff';
       const dark = p.owner === 0 ? '#8a4a12' : '#1c7d94';
-      const x = Math.round(p.x / 4);
-      const y = Math.round(p.y / 4);
-      const r = Math.max(2, Math.round(p.size / 4));
+      const x = Math.round(p.x / 2);
+      const y = Math.round(p.y / 2);
+      const r = Math.max(3, Math.round(p.size / 2));
       const dir = p.vx >= 0 ? 1 : -1;
       // Trail squares behind the orb.
       P.rect(x - dir * (r + 3), y - 1, 2, 2, dark);
@@ -562,13 +567,13 @@ export function createRenderer(canvas) {
 
   function drawSparks(game) {
     for (const s of game.sparks) {
-      const x = Math.round(s.x / 4);
-      const y = Math.round(s.y / 4);
+      const x = Math.round(s.x / 2);
+      const y = Math.round(s.y / 2);
       if (s.life > s.maxLife * 0.35) P.rect(x, y, 2, 1, s.color);
       else P.px(x, y, s.color);
     }
     for (const r of game.rings) {
-      P.ellipseOutline(Math.round(r.x / 4), Math.round(r.y / 4), Math.max(1, Math.round(r.radius / 4)), Math.max(1, Math.round(r.radius * 0.72 / 4)), r.color);
+      P.ellipseOutline(Math.round(r.x / 2), Math.round(r.y / 2), Math.max(1, Math.round(r.radius / 2)), Math.max(1, Math.round(r.radius * 0.72 / 2)), r.color);
     }
   }
 
@@ -674,18 +679,18 @@ export function createRenderer(canvas) {
 
   function drawHud(game) {
     const [a, b] = game.fighters;
-    healthBar(a, 24, 20, 500, false, game.frame);
-    healthBar(b, FIELD.width - 24 - 500, 20, 500, true, game.frame);
-    meterBar(a, 24, 126, 364, false, game.frame);
-    meterBar(b, FIELD.width - 24 - 364, 126, 364, true, game.frame);
+    healthBar(a, 24, 20, 520, false, game.frame);
+    healthBar(b, FIELD.width - 24 - 520, 20, 520, true, game.frame);
+    meterBar(a, 24, FIELD.height - 72, 400, false, game.frame);
+    meterBar(b, FIELD.width - 24 - 400, FIELD.height - 72, 400, true, game.frame);
 
-    const tw = 144;
+    const tw = 184;
     const tx = FIELD.width / 2 - tw / 2;
     const ty = 12;
     const oct = [
-      [tx + 18, ty], [tx + tw - 18, ty], [tx + tw, ty + 20],
-      [tx + tw, ty + 72], [tx + tw - 18, ty + 94], [tx + 18, ty + 94],
-      [tx, ty + 72], [tx, ty + 20],
+      [tx + 18, ty], [tx + tw - 18, ty], [tx + tw, ty + 24],
+      [tx + tw, ty + 92], [tx + tw - 18, ty + 118], [tx + 18, ty + 118],
+      [tx, ty + 92], [tx, ty + 24],
     ];
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
     ctx.beginPath();
@@ -703,16 +708,16 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = `bold 62px ${FONT}`;
+    ctx.font = `bold 78px ${FONT}`;
     ctx.fillStyle = game.timer <= 10 ? '#ff6b6b' : STAGE_COLORS.text;
-    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), FIELD.width / 2, ty + 64);
+    ctx.fillText(String(Math.max(0, Math.ceil(game.timer))), FIELD.width / 2, ty + 76);
     ctx.font = `bold 15px ${FONT_UI}`;
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`ROUND ${game.round}`, FIELD.width / 2, ty + 86);
+    ctx.fillText(`ROUND ${game.round}`, FIELD.width / 2, ty + 106);
     ctx.textAlign = 'left';
 
-    comboCounter(a, 36, 208, false);
-    comboCounter(b, FIELD.width - 36, 208, true);
+    comboCounter(a, 36, 236, false);
+    comboCounter(b, FIELD.width - 36, 236, true);
 
     ctx.font = `bold 14px ${FONT_UI}`;
     ctx.fillStyle = 'rgba(255,246,232,0.9)';
@@ -725,9 +730,9 @@ export function createRenderer(canvas) {
   function healthBar(f, x, y, w, flip, frame) {
     const frac = Math.max(0, f.hp / ROUND.maxHp);
     const chip = Math.max(0, f.chipHp / ROUND.maxHp);
-    const barH = 34;
-    const skew = 16;
-    const port = 72;
+    const barH = 44;
+    const skew = 18;
+    const port = 104;
     const barX = flip ? x : x + port + 8;
     const barW = w - port - 8;
     portrait(f, flip ? x + w - port : x, y - 4, port, flip);
@@ -762,9 +767,9 @@ export function createRenderer(canvas) {
     ctx.fillStyle = bands[1];
     ctx.fillRect(fillX, y, hpW, barH);
     ctx.fillStyle = bands[0];
-    ctx.fillRect(fillX, y, hpW, 10);
+    ctx.fillRect(fillX, y, hpW, 13);
     ctx.fillStyle = bands[2];
-    ctx.fillRect(fillX, y + barH - 9, hpW, 9);
+    ctx.fillRect(fillX, y + barH - 11, hpW, 11);
     ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.fillRect(fillX, y + 3, hpW, 4);
@@ -793,7 +798,7 @@ export function createRenderer(canvas) {
     ctx.fillText(`${Math.ceil(f.hp)} HP`, hpX, y + barH + 28);
     for (let i = 0; i < ROUND.winsNeeded; i++) {
       const px = flip ? x + w - port / 2 : x + port / 2;
-      const py = y + 80 + i * 20;
+      const py = y + 118 + i * 22;
       ctx.fillStyle = i < f.wins ? '#ffd166' : 'rgba(255,246,232,0.22)';
       ctx.beginPath();
       ctx.moveTo(px, py - 9);
@@ -811,7 +816,7 @@ export function createRenderer(canvas) {
 
   function meterBar(f, x, y, w, flip, frame) {
     const frac = Math.max(0, Math.min(1, f.meter / ROUND.maxMeter));
-    const barH = 18;
+    const barH = 24;
     const ready = f.meter >= ROUND.specialCost;
     ctx.fillStyle = 'rgba(6, 3, 12, 0.85)';
     ctx.fillRect(x - 1, y - 1, w + 6, barH + 6);
@@ -850,7 +855,7 @@ export function createRenderer(canvas) {
     ctx.font = `bold 13px ${FONT_UI}`;
     ctx.fillStyle = ready ? '#ffe66d' : STAGE_COLORS.muted;
     ctx.textAlign = flip ? 'right' : 'left';
-    ctx.fillText(`SPECIAL ${Math.floor(f.meter)}${ready ? ' READY' : ''}`, flip ? x + w : x, y + barH + 17);
+    ctx.fillText(`SPECIAL ${Math.floor(f.meter)}${ready ? ' READY' : ''}`, flip ? x + w : x, y - 8);
     ctx.textAlign = 'left';
   }
 
@@ -861,7 +866,7 @@ export function createRenderer(canvas) {
     ctx.translate(x, y);
     ctx.scale(pop, pop);
     ctx.textAlign = flip ? 'right' : 'left';
-    ctx.font = `bold 48px ${FONT}`;
+    ctx.font = `bold 56px ${FONT}`;
     ctx.strokeStyle = 'rgba(12,6,20,0.92)';
     ctx.lineWidth = 8;
     ctx.lineJoin = 'round';
@@ -979,7 +984,7 @@ export function createRenderer(canvas) {
       const barW = 150;
       ctx.fillStyle = '#241a33';
       ctx.fillRect(barX, rowY + 8, barW, 9);
-      const reachFrac = Math.min(1, m.reach / 200);
+      const reachFrac = Math.min(1, m.reach / 300);
       ctx.fillStyle = f.def.colors.accent;
       ctx.fillRect(barX, rowY + 8, barW * reachFrac, 9);
       ctx.strokeStyle = 'rgba(255,246,232,0.35)';

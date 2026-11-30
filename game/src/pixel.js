@@ -4,10 +4,10 @@
 // rects, so edges stay hard and colours stay exact palette
 // tones: no antialiasing, no blends, no new colours.
 
-export const LOW_W = 320;
-export const LOW_H = 180;
-export const LOW_GROUND = 153; // FIELD.groundY 612 / 4
-export const PIXEL_SCALE = 4;
+export const LOW_W = 640;
+export const LOW_H = 360;
+export const LOW_GROUND = 306; // FIELD.groundY 612 / 4
+export const PIXEL_SCALE = 2;
 
 const R = Math.round;
 
