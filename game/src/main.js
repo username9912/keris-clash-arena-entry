@@ -455,9 +455,17 @@ window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
 if (shot) {
   stageShot(game, shot, seed);
-  renderer.draw(game);
-  renderer.draw(game);
-  window.__shotReady = true;
+  // V11: wait for sprite images so the frozen shot shows the AI
+  // sprites, not the canvas fallback (timeout keeps shots robust).
+  (async () => {
+    const t0 = Date.now();
+    while ((window.__spritesLoaded || 0) < (window.__spritesTotal || 0) && Date.now() - t0 < 4000) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    renderer.draw(game);
+    renderer.draw(game);
+    window.__shotReady = true;
+  })();
 } else if (autotest) {
   // Headless self-test: AI fights AI for a full match, fast and
   // deterministic, then reports the result for automated checks.

@@ -17,6 +17,7 @@ import { MOVESETS } from './moves.js';
 import { drawStage } from './stage.js';
 import { LOW_H, LOW_W, makePixel } from './pixel.js';
 import { drawWholeFighter, makeFighterCanvases, makePortrait } from './fighterArt.js';
+import { drawSpriteFighter, makeSpritePortrait, spriteReady } from './spriteArt.js';
 
 const TAU = Math.PI * 2;
 const OUT = STAGE_COLORS.outline;
@@ -170,6 +171,7 @@ export function createRenderer(canvas) {
   const bctx = buffer.getContext('2d');
   const P = makePixel(bctx);
   const portraitCache = new Map();
+  const spritePortraitDone = new Set();
   const fighterCanvases = [makeFighterCanvases(), makeFighterCanvases()];
   let namePlates = [];
   // Dynamic camera state: logical midpoint + zoom, smoothed.
@@ -240,7 +242,10 @@ export function createRenderer(canvas) {
     for (const idx of [1, 0]) {
       const f = game.fighters[idx];
       const rig = solveRig(f, currentPose(f));
-      drawWholeFighter(ctx, f, rig, { ...fighterCanvases[idx], groundY: FIELD.groundY });
+      // V11: AI sprite fighters; canvas art stays as load fallback.
+      if (!drawSpriteFighter(ctx, f, FIELD.groundY)) {
+        drawWholeFighter(ctx, f, rig, { ...fighterCanvases[idx], groundY: FIELD.groundY });
+      }
       if (f.showName) namePlates.push(f);
     }
     drawDamageNumbers(game);
@@ -342,6 +347,10 @@ export function createRenderer(canvas) {
   function portrait(f, x, y, size, flip) {
     const key = f.id;
     if (!portraitCache.has(key)) portraitCache.set(key, makePortrait(f));
+    if (!spritePortraitDone.has(key) && spriteReady(f.id, 'portrait')) {
+      portraitCache.set(key, makeSpritePortrait(f));
+      spritePortraitDone.add(key);
+    }
     // V10 polish: drop shadow behind the bust.
     ctx.fillStyle = 'rgba(6, 3, 12, 0.6)';
     ctx.fillRect(x + 4, y + 4, size, size);
