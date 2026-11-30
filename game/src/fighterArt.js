@@ -171,19 +171,43 @@ function drawWizard(ctx, f, rig, flash) {
     { x: pelvis.x - robeW - 14 + sway, y: hemY + 2 }, { x: pelvis.x - 30 + sway, y: hemY + 6 },
     { x: pelvis.x + 20 + sway, y: hemY + 6 }, { x: pelvis.x + robeW - 2 + sway, y: hemY + 2 },
   ], c.trim, 5);
-  // Fold lines flowing with the robe.
+  // Fold lines flowing with the robe (shadow + lit edge pairs).
   for (const fx of [-44, -22, 0, 22]) {
     strokePath(ctx, [
       { x: pelvis.x + fx, y: pelvis.y + 6 },
       { x: pelvis.x + fx * 1.2 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
       { x: pelvis.x + fx * 1.35 + sway, y: hemY + 8 },
     ], main[1], 3, 0.8);
+    strokePath(ctx, [
+      { x: pelvis.x + fx + 5, y: pelvis.y + 8 },
+      { x: pelvis.x + fx * 1.2 + 5 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
+      { x: pelvis.x + fx * 1.35 + 5 + sway, y: hemY + 10 },
+    ], main[4], 2, 0.55);
   }
-  // Belt + gem clasp.
+  // Embroidered diamond pattern along the hem trim.
+  ctx.fillStyle = c.trim;
+  for (let hx = -52; hx <= 52; hx += 16) {
+    const px = pelvis.x + hx + sway;
+    ctx.beginPath();
+    ctx.moveTo(px, hemY - 6);
+    ctx.lineTo(px + 4, hemY - 1);
+    ctx.lineTo(px, hemY + 4);
+    ctx.lineTo(px - 4, hemY - 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Belt + gem clasp + buckle rivets.
   blob(ctx, [
     { x: pelvis.x - 40, y: pelvis.y - 6 }, { x: pelvis.x + 40, y: pelvis.y - 6 },
     { x: pelvis.x + 42, y: pelvis.y + 6 }, { x: pelvis.x - 42, y: pelvis.y + 6 },
   ], ramp.wood[2]);
+  ctx.fillStyle = ramp.wood[4];
+  for (const bx of [-32, -20, 20, 32]) {
+    ctx.beginPath(); ctx.arc(pelvis.x + bx, pelvis.y, 2.4, 0, TAU); ctx.fill();
+  }
+  ctx.strokeStyle = c.trim;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(pelvis.x - 15, pelvis.y - 9, 30, 18);
   blob(ctx, [
     { x: pelvis.x, y: pelvis.y - 12 }, { x: pelvis.x + 12, y: pelvis.y },
     { x: pelvis.x, y: pelvis.y + 12 }, { x: pelvis.x - 12, y: pelvis.y },
@@ -259,6 +283,16 @@ function drawWizardHead(ctx, f, head, skin, hair, main, c) {
   ctx.fillRect(x + r * 0.42, y - 5, 3, 3);
   strokePath(ctx, [{ x: x + r * 0.15, y: y - 12 + (hurt ? 4 : 0) }, { x: x + r * 0.7, y: y - 14 + (hurt ? 2 : 0) }], '#2a1a10', 4);
   strokePath(ctx, [{ x: x + r * 0.82, y: y + 2 }, { x: x + r * 0.72, y: y + 12 }], skin[1], 3);
+  // Ear + cheek shading + mouth line under the moustache.
+  blob(ctx, [
+    { x: x - r * 0.55, y: y + 2 }, { x: x - r * 0.3, y: y },
+    { x: x - r * 0.32, y: y + 10 }, { x: x - r * 0.55, y: y + 10 },
+  ], skin[2]);
+  blob(ctx, [
+    { x: x + r * 0.45, y: y + 10 }, { x: x + r * 0.75, y: y + 12 },
+    { x: x + r * 0.6, y: y + 20 }, { x: x + r * 0.4, y: y + 17 },
+  ], skin[2]);
+  strokePath(ctx, [{ x: x + r * 0.35, y: y + r * 0.66 }, { x: x + r * 0.68, y: y + r * 0.64 }], skin[1], 3);
   // Moustache over the mouth.
   blob(ctx, [
     { x: x + r * 0.1, y: y + r * 0.42 }, { x: x + r * 0.85, y: y + r * 0.4 },
@@ -298,7 +332,9 @@ function drawStaff(ctx, f, handPos, foreAngle, flash) {
   let angle = foreAngle - Math.PI / 2 + 0.15;
   if (f.state === STATE.WIN) angle = -1.5;
   else if (!active) angle = -1.25;
-  else angle = Math.max(-1.1, Math.min(0.55, angle));
+  // V10: keep the staff raised while casting so the orb never
+  // spears horizontally into the opponent.
+  else angle = Math.max(-1.1, Math.min(-0.45, angle));
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
   const at = (t, off = 0) => ({ x: handPos.x + dx * t - dy * off, y: handPos.y + dy * t + dx * off });
@@ -320,7 +356,7 @@ function drawStaff(ctx, f, handPos, foreAngle, flash) {
     band(58, 65, '#4fd8e8');
     band(60, 62, '#ffffff');
     ctx.restore();
-    const ringC = at(116, 0);
+    const ringC = at(90, 0);
     ctx.strokeStyle = '#4fd8e8';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(ringC.x, ringC.y, 24, 0, TAU); ctx.stroke();
@@ -329,16 +365,20 @@ function drawStaff(ctx, f, handPos, foreAngle, flash) {
     ctx.fillStyle = '#ffffff';
     for (let a = 0; a < TAU; a += Math.PI / 4) ctx.fillRect(ringC.x + Math.cos(a) * 20 - 1, ringC.y + Math.sin(a) * 20 - 1, 3, 3);
   }
+  // V10: shorter forward reach while casting so the orb stays
+  // clear of the opponent's body.
+  const topLen = active ? 78 : 104;
+  const orbLen = active ? 90 : 116;
   const butt = at(-68, 0);
-  const top = at(104, 0);
+  const top = at(topLen, 0);
   strokePath(ctx, [butt, at(30, 0), top], ramp.wood[2], 9);
   strokePath(ctx, [{ x: butt.x, y: butt.y - 2 }, { x: top.x, y: top.y - 2 }], ramp.wood[4], 2.5);
   const wrap = at(-8, 0);
   ctx.fillStyle = c.trim;
   ctx.fillRect(wrap.x - 5, wrap.y - 5, 10, 10);
-  const orb = at(116, 0);
+  const orb = at(orbLen, 0);
   for (const sgn of [-1, 1]) {
-    const claw = at(104, sgn * 12);
+    const claw = at(topLen, sgn * 12);
     strokePath(ctx, [claw, orb], c.trim, 4);
   }
   const og = ctx.createRadialGradient(orb.x - 5, orb.y - 6, 2, orb.x, orb.y, 19);
@@ -402,6 +442,16 @@ function drawDwarf(ctx, f, rig, flash) {
   strokePath(ctx, [{ x: chest.x + 8, y: chest.y }, { x: chest.x + 30, y: chest.y + 8 }], metal[5], 4);
   strokePath(ctx, [{ x: chest.x - 10, y: chest.y + 22 }, { x: chest.x + 10, y: chest.y + 22 }], c.accent, 4);
   strokePath(ctx, [{ x: chest.x, y: chest.y + 16 }, { x: chest.x, y: chest.y + 30 }], c.accent, 4);
+  // Rivets along the chest plate edge + centre seam.
+  ctx.fillStyle = metal[0];
+  for (const [rx, ry] of [[-40, 2], [-20, -4], [0, -6], [20, -4], [40, 2], [-34, 26], [34, 24]]) {
+    ctx.beginPath(); ctx.arc(chest.x + rx, chest.y + ry, 2.4, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = metal[5];
+  for (const [rx, ry] of [[-40, 1], [0, -7], [40, 1]]) {
+    ctx.beginPath(); ctx.arc(chest.x + rx, chest.y + ry, 1, 0, TAU); ctx.fill();
+  }
+  strokePath(ctx, [{ x: chest.x - 2, y: chest.y - 4 }, { x: chest.x - 2, y: chest.y + 40 }], metal[1], 2.5, 0.8);
   // Lower plate curves (not straight bands): two curved seams.
   strokePath(ctx, [
     { x: chest.x - 58, y: chest.y + 48 }, { x: chest.x, y: chest.y + 58 }, { x: chest.x + 56, y: chest.y + 46 },
@@ -437,6 +487,12 @@ function drawDwarf(ctx, f, rig, flash) {
     ], grad(ctx, shP.x + 20, shP.y - 30, shP.x - 20, shP.y + 24, [[0, metal[3]], [0.6, metal[2]], [1, metal[1]]]));
     strokePath(ctx, [{ x: shP.x - 16, y: shP.y - 16 }, { x: shP.x + 4, y: shP.y - 22 }], metal[5], 4);
     strokePath(ctx, [{ x: shP.x - 30, y: shP.y + 12 }, { x: shP.x, y: shP.y + 20 }, { x: shP.x + 30, y: shP.y + 12 }], c.trim, 3);
+    // Engraved arcs + rim rivets on the dome.
+    strokePath(ctx, [{ x: shP.x - 22, y: shP.y - 8 }, { x: shP.x, y: shP.y - 14 }, { x: shP.x + 22, y: shP.y - 8 }], metal[1], 2, 0.8);
+    ctx.fillStyle = metal[0];
+    for (const rx of [-26, -13, 0, 13, 26]) {
+      ctx.beginPath(); ctx.arc(shP.x + rx, shP.y + 14 + Math.abs(rx) * -0.15, 2, 0, TAU); ctx.fill();
+    }
   }
   // Red clan rune on the front pauldron.
   strokePath(ctx, [
@@ -455,6 +511,20 @@ function drawDwarf(ctx, f, rig, flash) {
     const by = lerp(head.y + 30, pelvis.y - 16, i / 3);
     strokePath(ctx, [{ x: chest.x - 16, y: by }, { x: chest.x + 14, y: by + 7 }], hair[1], 3, 0.8);
     strokePath(ctx, [{ x: chest.x - 16, y: by + 7 }, { x: chest.x + 14, y: by }], hair[4], 2.5, 0.8);
+  }
+  // Beard strand texture + gold braid rings.
+  for (const bx of [-14, -5, 4, 13]) {
+    strokePath(ctx, [
+      { x: head.x + bx, y: head.y + 26 },
+      { x: chest.x + bx * 0.8, y: chest.y + 56 },
+      { x: chest.x + bx * 0.4, y: pelvis.y - 8 },
+    ], hair[1], 2, 0.6);
+  }
+  ctx.strokeStyle = c.trim;
+  ctx.lineWidth = 2.5;
+  for (const ry of [0.35, 0.62]) {
+    const yy = lerp(head.y + 30, pelvis.y - 10, ry);
+    ctx.beginPath(); ctx.arc(chest.x - 1, yy, 5, 0, TAU); ctx.stroke();
   }
   blob(ctx, [
     { x: chest.x - 8, y: pelvis.y - 14 }, { x: chest.x + 10, y: pelvis.y - 14 },
@@ -504,6 +574,16 @@ function drawDwarfHead(ctx, f, head, skin, hair, metal, c) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(x + r * 0.4, y - 7, 3, 3);
   strokePath(ctx, [{ x: x + r * 0.12, y: y - 14 + (hurt ? 4 : 0) }, { x: x + r * 0.68, y: y - 16 + (hurt ? 2 : 0) }], '#2a1408', 5);
+  // Ear + cheek shading + mouth line under the moustache.
+  blob(ctx, [
+    { x: x - r * 0.58, y: y + 2 }, { x: x - r * 0.32, y: y },
+    { x: x - r * 0.34, y: y + 12 }, { x: x - r * 0.58, y: y + 12 },
+  ], skin[2]);
+  blob(ctx, [
+    { x: x + r * 0.4, y: y + 14 }, { x: x + r * 0.72, y: y + 16 },
+    { x: x + r * 0.58, y: y + 24 }, { x: x + r * 0.36, y: y + 21 },
+  ], skin[2]);
+  strokePath(ctx, [{ x: x + r * 0.32, y: y + r * 0.68 }, { x: x + r * 0.66, y: y + r * 0.66 }], skin[1], 3);
   // Moustache.
   blob(ctx, [
     { x: x + r * 0.05, y: y + r * 0.4 }, { x: x + r * 0.9, y: y + r * 0.38 },

@@ -226,7 +226,10 @@ export function createRenderer(canvas) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#160f24';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
+    // V10: the stage is painted smooth, so the buffer upscales
+    // WITH smoothing (painterly stage, sharp fighters).
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(buffer, dx + shX * 4 * scale, dy + shY * 4 * scale, drawW, FIELD.height * scale * zoom);
 
     // World overlay (whole-figure fighters, damage numbers,
@@ -339,6 +342,9 @@ export function createRenderer(canvas) {
   function portrait(f, x, y, size, flip) {
     const key = f.id;
     if (!portraitCache.has(key)) portraitCache.set(key, makePortrait(f));
+    // V10 polish: drop shadow behind the bust.
+    ctx.fillStyle = 'rgba(6, 3, 12, 0.6)';
+    ctx.fillRect(x + 4, y + 4, size, size);
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     if (flip) {
@@ -349,9 +355,13 @@ export function createRenderer(canvas) {
       ctx.drawImage(portraitCache.get(key), x, y, size, size);
     }
     ctx.restore();
+    // V10 polish: double gold frame.
     ctx.strokeStyle = f.def.colors.trim;
     ctx.lineWidth = 3;
     ctx.strokeRect(x, y, size, size);
+    ctx.strokeStyle = 'rgba(255, 246, 232, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 4, y + 4, size - 8, size - 8);
   }
 
 
