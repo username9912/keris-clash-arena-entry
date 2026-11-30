@@ -1,41 +1,75 @@
-// Whole-figure fighter art (V9, from RESEARCH_FIGHTING_V9_WHOLE).
-// Each fighter is drawn at full resolution as ONE unified figure:
-// smooth bezier masses that overlap and merge (robe, armour, beard,
-// sleeves), gradient cel shading that flows across the whole body,
-// and a single continuous outline produced by the silhouette trick
-// (figure rendered offscreen, dark silhouette blitted in 8
-// directions behind it). No per-segment outlines, no joint discs,
-// so nothing reads as an assembled doll. Local space: origin at
-// the feet, x toward facing, y down (up is negative), matching
-// solveRig() joint output in render.js.
+// Hand-drawn cel fighter art (V12, from RESEARCH_FIGHTING_V12).
+// Both fighters are drawn 100 percent in code as hand-drawn cel
+// sprites in the KOF XIII / Guilty Gear XX tradition: every body
+// mass is an anatomical bezier shape filled with hard cel shading
+// (base tone, clipped shadow shape, highlight shape, warm rim
+// light, dark outline), rendered at 2x supersample for clean
+// edges, then unified by one outer silhouette outline. No AI
+// images, no segment dolls: clothing masses swallow the joints
+// so each pose reads as one drawn figure. Local space: origin
+// at the feet, x toward facing, y down (up is negative),
+// matching solveRig() joint output in render.js.
 import { STATE } from './fighters.js';
 
 const RIM = '#ffb03a';
-const OUT = '#0d0616';
+const OUT = '#12081f';
 const TAU = Math.PI * 2;
+const SS = 2; // supersample factor for clean hand-drawn edges
 
 function lerp(a, b, t) { return a + (b - a) * t; }
-function mixPt(a, b, t) { return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) }; }
 
-// Smooth closed shape through points (quadratic through midpoints).
-function blob(ctx, pts, fill) {
-  if (pts.length < 3) return;
-  ctx.beginPath();
-  const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
-  let m = mid(pts[pts.length - 1], pts[0]);
-  ctx.moveTo(m.x, m.y);
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    const n = mid(p, pts[(i + 1) % pts.length]);
-    ctx.quadraticCurveTo(p.x, p.y, n.x, n.y);
+// Smooth closed Path2D through points (quadratic via midpoints).
+function smoothPath(pts) {
+  const p = new Path2D();
+  const n = pts.length;
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  let m = mid(pts[n - 1], pts[0]);
+  p.moveTo(m.x, m.y);
+  for (let i = 0; i < n; i++) {
+    const pt = pts[i];
+    const nx = mid(pt, pts[(i + 1) % n]);
+    p.quadraticCurveTo(pt.x, pt.y, nx.x, nx.y);
   }
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
+  p.closePath();
+  return p;
 }
 
-// Open smooth stroke through points.
-function strokePath(ctx, pts, color, width, alpha = 1) {
+function fillPath(ctx, path, fill) {
+  ctx.fillStyle = fill;
+  ctx.fill(path);
+}
+
+// Cel-shaded mass: base fill, hard shadow shape (same path
+// pushed toward the back-bottom, clipped inside), highlight
+// shape pushed toward the light, then a dark hand outline.
+// Light comes from the front-top (facing side), like the stage
+// sun behind the arena rim-lights the back edge.
+function cel(ctx, pts, ramp, o = {}) {
+  const base = o.base !== undefined ? o.base : 3;
+  const shadow = o.shadow !== undefined ? o.shadow : 2;
+  const light = o.light !== undefined ? o.light : 4;
+  const path = smoothPath(pts);
+  fillPath(ctx, path, ramp[base]);
+  ctx.save();
+  ctx.clip(path);
+  ctx.translate(-7, 9);
+  fillPath(ctx, path, ramp[shadow]);
+  ctx.translate(17, -21);
+  ctx.globalAlpha = 0.5;
+  fillPath(ctx, path, ramp[light]);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  if (o.outline !== false) {
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = o.lineW || 2.6;
+    ctx.lineJoin = 'round';
+    ctx.stroke(path);
+  }
+  return path;
+}
+
+// Open smooth stroke through points (fold lines, rim light).
+function line(ctx, pts, color, width, alpha = 1) {
   if (pts.length < 2) return;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -55,276 +89,271 @@ function strokePath(ctx, pts, color, width, alpha = 1) {
   ctx.restore();
 }
 
-// Tapered smooth tube from a to b (limb merged into the body:
-// no outline, round ends, width w0 at a and w1 at b).
-function tube(ctx, a, b, w0, w1, fill) {
+// Tapered anatomical limb from a to b: width profile bulges
+// near the top (muscle) and narrows at the joint, cel shaded.
+function limb(ctx, a, b, w0, w1, ramp, o = {}) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
-  const pts = [
-    { x: a.x + nx * w0, y: a.y + ny * w0 },
-    { x: lerp(a.x, b.x, 0.5) + nx * (w0 + w1) / 2, y: lerp(a.y, b.y, 0.5) + ny * (w0 + w1) / 2 },
-    { x: b.x + nx * w1, y: b.y + ny * w1 },
-    { x: b.x - nx * w1, y: b.y - ny * w1 },
-    { x: lerp(a.x, b.x, 0.5) - nx * (w0 + w1) / 2, y: lerp(a.y, b.y, 0.5) - ny * (w0 + w1) / 2 },
-    { x: a.x - nx * w0, y: a.y - ny * w0 },
-  ];
-  blob(ctx, pts, fill);
+  const bulge = o.bulge !== undefined ? o.bulge : 0.32;
+  const side = (sgn) => {
+    const pts = [];
+    for (let i = 0; i <= 4; i++) {
+      const t = i / 4;
+      const w = lerp(w0, w1, t) + Math.sin(Math.PI * Math.min(1, t * 1.15)) * bulge * Math.max(w0, w1);
+      pts.push({ x: lerp(a.x, b.x, t) + nx * w * sgn, y: lerp(a.y, b.y, t) + ny * w * sgn });
+    }
+    return pts;
+  };
+  const pts = [...side(1), ...side(-1).reverse()];
+  return cel(ctx, pts, ramp, o);
 }
 
-// Linear gradient across a shape bounding box, light from the
-// front-top (facing side) to shadow at the back-bottom.
-function grad(ctx, x0, y0, x1, y1, stops) {
-  const g = ctx.createLinearGradient(x0, y0, x1, y1);
-  for (const [t, c] of stops) g.addColorStop(t, c);
-  return g;
+function disc(ctx, x, y, r, fill) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
 }
 
 function fist(ctx, p, ramp, scale = 1) {
-  const r = 13 * scale;
-  blob(ctx, [
-    { x: p.x - r, y: p.y - r * 0.6 }, { x: p.x + r * 0.4, y: p.y - r },
-    { x: p.x + r, y: p.y - r * 0.2 }, { x: p.x + r * 0.7, y: p.y + r * 0.7 },
-    { x: p.x - r * 0.5, y: p.y + r * 0.8 }, { x: p.x - r, y: p.y + r * 0.2 },
-  ], ramp[3]);
-  blob(ctx, [
-    { x: p.x - r * 0.6, y: p.y + r * 0.2 }, { x: p.x + r * 0.5, y: p.y + r * 0.3 },
-    { x: p.x + r * 0.6, y: p.y + r * 0.7 }, { x: p.x - r * 0.4, y: p.y + r * 0.75 },
-  ], ramp[2]);
-  strokePath(ctx, [{ x: p.x - r * 0.5, y: p.y - r * 0.5 }, { x: p.x - r * 0.1, y: p.y - r * 0.75 }], ramp[5], 3);
-  strokePath(ctx, [{ x: p.x + r * 0.1, y: p.y - r * 0.6 }, { x: p.x + r * 0.5, y: p.y - r * 0.8 }], ramp[4], 3);
+  const r = 12 * scale;
+  cel(ctx, [
+    { x: p.x - r, y: p.y - r * 0.55 }, { x: p.x + r * 0.35, y: p.y - r },
+    { x: p.x + r, y: p.y - r * 0.15 }, { x: p.x + r * 0.75, y: p.y + r * 0.65 },
+    { x: p.x - r * 0.45, y: p.y + r * 0.8 }, { x: p.x - r, y: p.y + r * 0.25 },
+  ], ramp, { base: 3, shadow: 2, light: 4, lineW: 2.2 });
+  // Knuckle creases.
+  line(ctx, [{ x: p.x - r * 0.45, y: p.y - r * 0.5 }, { x: p.x - r * 0.05, y: p.y - r * 0.72 }], ramp[1], 2.4);
+  line(ctx, [{ x: p.x + r * 0.15, y: p.y - r * 0.55 }, { x: p.x + r * 0.5, y: p.y - r * 0.75 }], ramp[1], 2.4);
 }
 
-function boot(ctx, p, ramp) {
-  // Boot with toe toward facing (+x local).
-  blob(ctx, [
-    { x: p.x - 16, y: p.y - 20 }, { x: p.x + 8, y: p.y - 22 },
-    { x: p.x + 26, y: p.y - 12 }, { x: p.x + 30, y: p.y - 3 },
-    { x: p.x + 28, y: p.y }, { x: p.x - 16, y: p.y },
-  ], ramp[2]);
-  strokePath(ctx, [{ x: p.x - 14, y: p.y - 2 }, { x: p.x + 28, y: p.y - 2 }], ramp[1], 4);
-  strokePath(ctx, [{ x: p.x + 4, y: p.y - 20 }, { x: p.x + 22, y: p.y - 11 }], ramp[4], 3);
+function boot(ctx, p, ramp, big = false) {
+  const s = big ? 1.25 : 1;
+  cel(ctx, [
+    { x: p.x - 15 * s, y: p.y - 22 * s }, { x: p.x + 7 * s, y: p.y - 24 * s },
+    { x: p.x + 24 * s, y: p.y - 14 * s }, { x: p.x + 30 * s, y: p.y - 4 * s },
+    { x: p.x + 29 * s, y: p.y }, { x: p.x - 15 * s, y: p.y },
+  ], ramp, { base: 2, shadow: 1, light: 3, lineW: 2.2 });
+  line(ctx, [{ x: p.x - 13 * s, y: p.y - 2.5 }, { x: p.x + 27 * s, y: p.y - 2.5 }], ramp[0], 3.5);
+  line(ctx, [{ x: p.x + 2 * s, y: p.y - 21 * s }, { x: p.x + 20 * s, y: p.y - 12 * s }], ramp[4], 2.6, 0.9);
 }
 
 // ---------------- WIZARD ----------------
-function drawWizard(ctx, f, rig, flash) {
+
+function drawWizard(ctx, f, rig) {
   const ramp = f.def.ramp;
   const c = f.def.colors;
   const { pelvis, chest, head, armF, armB, legF, legB } = rig;
   const t = f.animT;
   const sway = Math.sin(t * 0.07) * 4;
-  const hemY = -6;
-  const robeW = 62;
+  const hemY = -4;
+  const robeW = 64;
   const main = ramp.clothMain;
   const skin = ramp.skin;
   const hair = ramp.hair;
 
-  // Back leg + boot peeking under the robe.
-  tube(ctx, legB.hip, legB.knee, 17, 13, ramp.pants[1]);
-  tube(ctx, legB.knee, legB.ank, 13, 9, ramp.pants[2]);
+  // Back leg + boot under the robe (darker, behind).
+  limb(ctx, legB.hip, legB.knee, 16, 12, ramp.pants, { base: 1, shadow: 0, light: 2, bulge: 0.2 });
+  limb(ctx, legB.knee, legB.ank, 12, 8.5, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.3 });
   boot(ctx, legB.ank, ramp.wood);
 
-  // Back sleeve + arm (darker, behind the robe mass).
-  tube(ctx, armB.sh, armB.el, 34, 38, main[1]);
-  tube(ctx, armB.el, armB.wr, 11, 8, skin[2]);
+  // Back sleeve (wide bell) + forearm + fist, behind the robe.
+  limb(ctx, armB.sh, armB.el, 26, 34, main, { base: 1, shadow: 0, light: 2, bulge: 0.15 });
+  limb(ctx, armB.el, armB.wr, 10, 7.5, skin, { base: 2, shadow: 1, light: 3, bulge: 0.25 });
   fist(ctx, armB.wr, skin, 0.9);
 
-  // Robe: ONE flowing mass from shoulders to hem.
-  const robeGrad = grad(ctx, chest.x + 50, chest.y, pelvis.x - 70, hemY, [
-    [0, main[4]], [0.45, main[3]], [0.8, main[2]], [1, main[1]],
-  ]);
-  const robePts = [
-    { x: chest.x - 34, y: chest.y - 6 },
-    { x: chest.x + 30, y: chest.y - 10 },
-    { x: chest.x + 44, y: chest.y + 30 },
-    { x: pelvis.x + robeW - 6, y: pelvis.y + 40 },
-    { x: pelvis.x + robeW + sway, y: hemY },
-    { x: pelvis.x + 20 + sway, y: hemY + 6 },
-    { x: pelvis.x - 30 + sway, y: hemY + 6 },
-    { x: pelvis.x - robeW - 16 + sway, y: hemY },
-    { x: pelvis.x - robeW - 26, y: pelvis.y + 30 },
-    { x: chest.x - 46, y: chest.y + 26 },
-  ];
-  blob(ctx, robePts, robeGrad);
-  // Robe shadow mass on the back side, clipped inside by drawing
-  // a smaller offset shape in shadow tone.
-  blob(ctx, [
-    { x: chest.x - 34, y: chest.y - 6 }, { x: chest.x - 6, y: chest.y },
-    { x: pelvis.x - 20, y: pelvis.y + 40 }, { x: pelvis.x - 34 + sway, y: hemY + 4 },
-    { x: pelvis.x - robeW - 16 + sway, y: hemY }, { x: pelvis.x - robeW - 26, y: pelvis.y + 30 },
-    { x: chest.x - 46, y: chest.y + 26 },
-  ], main[2]);
-  // Front opening panel (lighter) + gold trim lines.
-  blob(ctx, [
-    { x: chest.x + 2, y: chest.y + 6 }, { x: chest.x + 30, y: chest.y - 6 },
-    { x: chest.x + 40, y: chest.y + 30 }, { x: pelvis.x + 34, y: pelvis.y + 44 },
-    { x: pelvis.x + 30 + sway, y: hemY + 4 }, { x: pelvis.x + 6 + sway, y: hemY + 6 },
-    { x: pelvis.x + 8, y: pelvis.y + 40 },
-  ], main[3]);
-  strokePath(ctx, [
-    { x: chest.x + 30, y: chest.y - 8 }, { x: chest.x + 40, y: chest.y + 30 },
-    { x: pelvis.x + 34, y: pelvis.y + 44 }, { x: pelvis.x + 30 + sway, y: hemY + 4 },
-  ], c.trim, 5);
-  strokePath(ctx, [
-    { x: pelvis.x - robeW - 14 + sway, y: hemY + 2 }, { x: pelvis.x - 30 + sway, y: hemY + 6 },
-    { x: pelvis.x + 20 + sway, y: hemY + 6 }, { x: pelvis.x + robeW - 2 + sway, y: hemY + 2 },
-  ], c.trim, 5);
-  // Fold lines flowing with the robe (shadow + lit edge pairs).
-  for (const fx of [-44, -22, 0, 22]) {
-    strokePath(ctx, [
-      { x: pelvis.x + fx, y: pelvis.y + 6 },
-      { x: pelvis.x + fx * 1.2 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
-      { x: pelvis.x + fx * 1.35 + sway, y: hemY + 8 },
-    ], main[1], 3, 0.8);
-    strokePath(ctx, [
-      { x: pelvis.x + fx + 5, y: pelvis.y + 8 },
-      { x: pelvis.x + fx * 1.2 + 5 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
-      { x: pelvis.x + fx * 1.35 + 5 + sway, y: hemY + 10 },
-    ], main[4], 2, 0.55);
+  // Robe: ONE flowing mass, shoulders to a wavy hem.
+  const hemPts = [];
+  for (let i = 0; i <= 6; i++) {
+    const hx = lerp(-robeW - 14, robeW + 2, i / 6);
+    hemPts.push({ x: pelvis.x + hx + sway, y: hemY + Math.sin(i * 1.7 + t * 0.07) * 3.5 });
   }
-  // Embroidered diamond pattern along the hem trim.
+  const robePts = [
+    { x: chest.x - 36, y: chest.y - 8 },
+    { x: chest.x + 32, y: chest.y - 12 },
+    { x: chest.x + 46, y: chest.y + 34 },
+    { x: pelvis.x + robeW - 4, y: pelvis.y + 42 },
+    ...hemPts.slice().reverse(),
+    { x: pelvis.x - robeW - 28, y: pelvis.y + 30 },
+    { x: chest.x - 48, y: chest.y + 28 },
+  ];
+  const robePath = cel(ctx, robePts, main, { base: 3, shadow: 2, light: 4, lineW: 3 });
+
+  // Fold shadows + lit fold edges, clipped inside the robe.
+  ctx.save();
+  ctx.clip(robePath);
+  for (const fx of [-46, -24, -2, 20, 40]) {
+    line(ctx, [
+      { x: pelvis.x + fx, y: pelvis.y + 2 },
+      { x: pelvis.x + fx * 1.18 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
+      { x: pelvis.x + fx * 1.34 + sway, y: hemY + 6 },
+    ], main[1], 4, 0.55);
+    line(ctx, [
+      { x: pelvis.x + fx + 6, y: pelvis.y + 4 },
+      { x: pelvis.x + fx * 1.18 + 6 + sway * 0.5, y: (pelvis.y + hemY) / 2 },
+      { x: pelvis.x + fx * 1.34 + 6 + sway, y: hemY + 8 },
+    ], main[4], 2.4, 0.6);
+  }
+  ctx.restore();
+
+  // Front opening panel with gold trim down the front.
+  cel(ctx, [
+    { x: chest.x + 2, y: chest.y + 4 }, { x: chest.x + 31, y: chest.y - 8 },
+    { x: chest.x + 41, y: chest.y + 32 }, { x: pelvis.x + 35, y: pelvis.y + 44 },
+    { x: pelvis.x + 31 + sway, y: hemY + 3 }, { x: pelvis.x + 7 + sway, y: hemY + 5 },
+    { x: pelvis.x + 9, y: pelvis.y + 40 },
+  ], main, { base: 3, shadow: 2, light: 5, lineW: 2.2 });
+  line(ctx, [
+    { x: chest.x + 31, y: chest.y - 8 }, { x: chest.x + 41, y: chest.y + 32 },
+    { x: pelvis.x + 35, y: pelvis.y + 44 }, { x: pelvis.x + 31 + sway, y: hemY + 3 },
+  ], c.trim, 4.5);
+  // Hem trim band + embroidered diamonds.
+  line(ctx, hemPts.map((p) => ({ x: p.x, y: p.y - 7 })), c.trim, 5);
   ctx.fillStyle = c.trim;
-  for (let hx = -52; hx <= 52; hx += 16) {
+  for (let hx = -54; hx <= 54; hx += 15) {
     const px = pelvis.x + hx + sway;
     ctx.beginPath();
-    ctx.moveTo(px, hemY - 6);
-    ctx.lineTo(px + 4, hemY - 1);
-    ctx.lineTo(px, hemY + 4);
-    ctx.lineTo(px - 4, hemY - 1);
+    ctx.moveTo(px, hemY - 16);
+    ctx.lineTo(px + 4.5, hemY - 10.5);
+    ctx.lineTo(px, hemY - 5);
+    ctx.lineTo(px - 4.5, hemY - 10.5);
     ctx.closePath();
     ctx.fill();
   }
-  // Belt + gem clasp + buckle rivets.
-  blob(ctx, [
-    { x: pelvis.x - 40, y: pelvis.y - 6 }, { x: pelvis.x + 40, y: pelvis.y - 6 },
-    { x: pelvis.x + 42, y: pelvis.y + 6 }, { x: pelvis.x - 42, y: pelvis.y + 6 },
-  ], ramp.wood[2]);
-  ctx.fillStyle = ramp.wood[4];
-  for (const bx of [-32, -20, 20, 32]) {
-    ctx.beginPath(); ctx.arc(pelvis.x + bx, pelvis.y, 2.4, 0, TAU); ctx.fill();
-  }
+
+  // Belt with gem clasp.
+  cel(ctx, [
+    { x: pelvis.x - 41, y: pelvis.y - 7 }, { x: pelvis.x + 41, y: pelvis.y - 7 },
+    { x: pelvis.x + 43, y: pelvis.y + 7 }, { x: pelvis.x - 43, y: pelvis.y + 7 },
+  ], ramp.wood, { base: 2, shadow: 1, light: 3, lineW: 2.2 });
   ctx.strokeStyle = c.trim;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(pelvis.x - 15, pelvis.y - 9, 30, 18);
-  blob(ctx, [
-    { x: pelvis.x, y: pelvis.y - 12 }, { x: pelvis.x + 12, y: pelvis.y },
-    { x: pelvis.x, y: pelvis.y + 12 }, { x: pelvis.x - 12, y: pelvis.y },
-  ], c.accent);
+  ctx.lineWidth = 2.4;
+  ctx.strokeRect(pelvis.x - 15, pelvis.y - 10, 30, 20);
+  cel(ctx, [
+    { x: pelvis.x, y: pelvis.y - 13 }, { x: pelvis.x + 12, y: pelvis.y },
+    { x: pelvis.x, y: pelvis.y + 13 }, { x: pelvis.x - 12, y: pelvis.y },
+  ], [c.accent, c.accent, '#1c7d94', c.accent, '#aef4ff', '#ffffff'], { base: 3, shadow: 2, light: 4, lineW: 1.8 });
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(pelvis.x - 2, pelvis.y - 6, 4, 4);
+  ctx.fillRect(pelvis.x - 2, pelvis.y - 7, 4, 4);
 
-  // Front leg (visible when it leaves the robe: kick, walk).
-  tube(ctx, legF.hip, legF.knee, 18, 13, ramp.pants[2]);
-  tube(ctx, legF.knee, legF.ank, 13, 9, ramp.pants[3]);
+  // Front leg stepping out of the robe opening.
+  limb(ctx, legF.hip, legF.knee, 17, 12.5, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.25 });
+  limb(ctx, legF.knee, legF.ank, 12.5, 8.5, ramp.pants, { base: 3, shadow: 2, light: 4, bulge: 0.22 });
   boot(ctx, legF.ank, ramp.wood);
-  // Re-cover the hip area with robe front so the leg grows out
-  // of the robe opening, not beside it.
-  blob(ctx, [
-    { x: pelvis.x - 10, y: pelvis.y - 4 }, { x: pelvis.x + 44, y: pelvis.y },
-    { x: pelvis.x + 40, y: pelvis.y + 44 }, { x: pelvis.x + 4, y: pelvis.y + 40 },
-  ], main[3]);
+  cel(ctx, [
+    { x: pelvis.x - 10, y: pelvis.y - 4 }, { x: pelvis.x + 45, y: pelvis.y },
+    { x: pelvis.x + 41, y: pelvis.y + 44 }, { x: pelvis.x + 4, y: pelvis.y + 40 },
+  ], main, { base: 3, shadow: 2, light: 4, outline: false });
 
-  // Beard: one mass from the cheeks flowing over the chest.
-  const beardGrad = grad(ctx, head.x, head.y, chest.x, chest.y + 90, [
-    [0, hair[4]], [0.6, hair[3]], [1, hair[2]],
-  ]);
-  blob(ctx, [
-    { x: head.x - 26, y: head.y + 6 }, { x: head.x + 26, y: head.y + 4 },
-    { x: chest.x + 20, y: chest.y + 40 }, { x: chest.x + 4, y: chest.y + 96 },
-    { x: chest.x - 14, y: chest.y + 44 },
-  ], beardGrad);
-  for (const bx of [-12, 0, 12]) {
-    strokePath(ctx, [
-      { x: head.x + bx, y: head.y + 16 },
-      { x: chest.x + bx * 0.8, y: chest.y + 50 },
-      { x: chest.x + bx * 0.4, y: chest.y + 88 },
-    ], hair[2], 2.5, 0.7);
+  // Beard: layered pointed strands flowing over the chest.
+  const beardStrand = (cx, w, len, tone) => cel(ctx, [
+    { x: cx - w, y: head.y + 8 }, { x: cx + w, y: head.y + 6 },
+    { x: cx + w * 0.55, y: head.y + len * 0.6 }, { x: cx, y: head.y + len },
+    { x: cx - w * 0.6, y: head.y + len * 0.55 },
+  ], hair, { base: tone, shadow: tone - 1, light: Math.min(5, tone + 1), lineW: 2 });
+  beardStrand(head.x - 17, 19, 104, 2);
+  beardStrand(head.x + 17, 19, 100, 3);
+  beardStrand(head.x, 21, 122, 3);
+  for (const bx of [-11, 0, 11]) {
+    line(ctx, [
+      { x: head.x + bx, y: head.y + 18 },
+      { x: head.x + bx * 0.7, y: head.y + 58 },
+      { x: head.x + bx * 0.35, y: head.y + 94 },
+    ], hair[1], 2.2, 0.65);
   }
 
-  // Head + hat as one assembly.
   drawWizardHead(ctx, f, head, skin, hair, main, c);
 
-  // Warm rim light along the robe back edge (sun behind arena).
-  strokePath(ctx, [
-    { x: chest.x - 46, y: chest.y + 26 }, { x: pelvis.x - robeW - 26, y: pelvis.y + 30 },
-    { x: pelvis.x - robeW - 16 + sway, y: hemY + 4 },
-  ], RIM, 3.5, 0.9);
-  // Front sleeve (wide bell) + forearm + hand + staff.
-  tube(ctx, armF.sh, armF.el, 30, 36, main[3]);
-  blob(ctx, [
-    { x: armF.el.x - 30, y: armF.el.y - 14 }, { x: armF.el.x + 30, y: armF.el.y - 10 },
-    { x: armF.el.x + 26, y: armF.el.y + 22 }, { x: armF.el.x - 26, y: armF.el.y + 24 },
-  ], main[2]);
-  strokePath(ctx, [{ x: armF.el.x - 26, y: armF.el.y + 22 }, { x: armF.el.x + 26, y: armF.el.y + 20 }], c.trim, 4);
-  tube(ctx, armF.el, armF.wr, 11, 8, skin[3]);
-  drawStaff(ctx, f, armF.wr, armF.a2, flash);
+  // Rim light along the robe back edge (sun behind the arena).
+  line(ctx, [
+    { x: chest.x - 48, y: chest.y + 28 }, { x: pelvis.x - robeW - 28, y: pelvis.y + 30 },
+    { x: pelvis.x - robeW - 14 + sway, y: hemY + 2 },
+  ], RIM, 3.2, 0.85);
+
+  // Front bell sleeve + forearm + staff + gripping fist.
+  limb(ctx, armF.sh, armF.el, 28, 37, main, { base: 3, shadow: 2, light: 4, bulge: 0.15 });
+  const bellDir = Math.atan2(armF.wr.y - armF.el.y, armF.wr.x - armF.el.x);
+  const bell = (off, along) => ({
+    x: armF.el.x + Math.cos(bellDir) * along - Math.sin(bellDir) * off,
+    y: armF.el.y + Math.sin(bellDir) * along + Math.cos(bellDir) * off,
+  });
+  cel(ctx, [bell(-30, -8), bell(30, -8), bell(27, 20), bell(0, 26), bell(-27, 20)], main,
+    { base: 2, shadow: 1, light: 3, lineW: 2.4 });
+  line(ctx, [bell(-27, 18), bell(0, 24), bell(27, 18)], c.trim, 4);
+  limb(ctx, armF.el, armF.wr, 10.5, 8, skin, { base: 3, shadow: 2, light: 4, bulge: 0.25 });
+  drawStaff(ctx, f, armF.wr, armF.a2);
   fist(ctx, armF.wr, skin, 1);
 }
 
 function drawWizardHead(ctx, f, head, skin, hair, main, c) {
   const { x, y } = head;
-  const r = 34;
+  const r = head.r || 34;
   const hurt = f.state === STATE.HITSTUN;
-  // Face: rounded skull with jaw, cheek light, ear.
-  blob(ctx, [
-    { x: x - r, y: y - r * 0.4 }, { x: x - r * 0.5, y: y - r },
-    { x: x + r * 0.5, y: y - r }, { x: x + r, y: y - r * 0.3 },
-    { x: x + r * 0.8, y: y + r * 0.5 }, { x: x + r * 0.3, y: y + r * 0.95 },
-    { x: x - r * 0.4, y: y + r * 0.9 }, { x: x - r * 0.9, y: y + r * 0.4 },
-  ], grad(ctx, x + r, y - r, x - r, y + r, [[0, skin[4]], [0.55, skin[3]], [1, skin[2]]]));
-  // Eye (glowing arcane), brow, nose.
+  // Skull with jaw and a nose bump on the facing side.
+  cel(ctx, [
+    { x: x - r * 0.95, y: y - r * 0.35 }, { x: x - r * 0.55, y: y - r * 0.95 },
+    { x: x + r * 0.45, y: y - r }, { x: x + r * 0.92, y: y - r * 0.45 },
+    { x: x + r * 1.02, y: y + r * 0.05 }, { x: x + r * 0.8, y: y + r * 0.3 },
+    { x: x + r * 0.72, y: y + r * 0.62 }, { x: x + r * 0.3, y: y + r * 0.95 },
+    { x: x - r * 0.42, y: y + r * 0.9 }, { x: x - r * 0.88, y: y + r * 0.42 },
+  ], skin, { base: 3, shadow: 2, light: 4, lineW: 2.4 });
+  // Cheek shadow + ear.
+  cel(ctx, [
+    { x: x + r * 0.42, y: y + r * 0.18 }, { x: x + r * 0.72, y: y + r * 0.24 },
+    { x: x + r * 0.58, y: y + r * 0.52 }, { x: x + r * 0.36, y: y + r * 0.44 },
+  ], skin, { base: 2, shadow: 1, light: 3, outline: false });
+  cel(ctx, [
+    { x: x - r * 0.58, y: y + r * 0.02 }, { x: x - r * 0.32, y: y - r * 0.02 },
+    { x: x - r * 0.34, y: y + r * 0.3 }, { x: x - r * 0.58, y: y + r * 0.3 },
+  ], skin, { base: 2, shadow: 1, light: 3, lineW: 1.8 });
+  // Eye: white, glowing iris, pupil, sparkle. Brow angled.
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.ellipse(x + r * 0.42, y - 2, 7, 5, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + r * 0.44, y - r * 0.04, r * 0.21, r * 0.15, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = c.accent;
-  ctx.beginPath(); ctx.ellipse(x + r * 0.52, y - 2, 3.4, 4, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + r * 0.52, y - r * 0.04, r * 0.1, r * 0.12, 0, 0, TAU); ctx.fill();
+  disc(ctx, x + r * 0.52, y - r * 0.04, r * 0.05, '#0d1a24');
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x + r * 0.42, y - 5, 3, 3);
-  strokePath(ctx, [{ x: x + r * 0.15, y: y - 12 + (hurt ? 4 : 0) }, { x: x + r * 0.7, y: y - 14 + (hurt ? 2 : 0) }], '#2a1a10', 4);
-  strokePath(ctx, [{ x: x + r * 0.82, y: y + 2 }, { x: x + r * 0.72, y: y + 12 }], skin[1], 3);
-  // Ear + cheek shading + mouth line under the moustache.
-  blob(ctx, [
-    { x: x - r * 0.55, y: y + 2 }, { x: x - r * 0.3, y: y },
-    { x: x - r * 0.32, y: y + 10 }, { x: x - r * 0.55, y: y + 10 },
-  ], skin[2]);
-  blob(ctx, [
-    { x: x + r * 0.45, y: y + 10 }, { x: x + r * 0.75, y: y + 12 },
-    { x: x + r * 0.6, y: y + 20 }, { x: x + r * 0.4, y: y + 17 },
-  ], skin[2]);
-  strokePath(ctx, [{ x: x + r * 0.35, y: y + r * 0.66 }, { x: x + r * 0.68, y: y + r * 0.64 }], skin[1], 3);
-  // Moustache over the mouth.
-  blob(ctx, [
-    { x: x + r * 0.1, y: y + r * 0.42 }, { x: x + r * 0.85, y: y + r * 0.4 },
-    { x: x + r * 0.8, y: y + r * 0.62 }, { x: x + r * 0.2, y: y + r * 0.6 },
-  ], hair[3]);
-  // Side hair.
-  blob(ctx, [
-    { x: x - r - 2, y: y - 6 }, { x: x - r + 8, y: y - 4 },
-    { x: x - r + 6, y: y + r * 0.8 }, { x: x - r - 4, y: y + r * 0.7 },
-  ], hair[3]);
-  // Hat: wide brim + tall bent cone, one shape family.
-  blob(ctx, [
-    { x: x - r - 26, y: y - r * 0.35 }, { x: x - r - 6, y: y - r * 0.62 },
-    { x: x + r + 8, y: y - r * 0.62 }, { x: x + r + 28, y: y - r * 0.3 },
-    { x: x + r + 6, y: y - r * 0.16 }, { x: x - r - 4, y: y - r * 0.16 },
-  ], main[2]);
-  const coneGrad = grad(ctx, x + 20, y - r, x - 20, y - r * 2.6, [[0, main[4]], [0.6, main[3]], [1, main[2]]]);
-  blob(ctx, [
-    { x: x - r + 2, y: y - r * 0.5 }, { x: x - 10, y: y - r * 1.9 },
-    { x: x - 22, y: y - r * 2.5 }, { x: x + 6, y: y - r * 2.35 },
-    { x: x + 16, y: y - r * 1.7 }, { x: x + r - 2, y: y - r * 0.5 },
-  ], coneGrad);
-  blob(ctx, [
-    { x: x - r + 2, y: y - r * 0.62 }, { x: x + r - 2, y: y - r * 0.62 },
+  ctx.fillRect(x + r * 0.44, y - r * 0.13, 3.5, 3.5);
+  line(ctx, [
+    { x: x + r * 0.14, y: y - r * 0.34 + (hurt ? 5 : 0) },
+    { x: x + r * 0.72, y: y - r * 0.4 + (hurt ? 2 : 0) },
+  ], '#241408', 4.5);
+  // Nose line + mouth under the moustache.
+  line(ctx, [{ x: x + r * 0.98, y: y + r * 0.08 }, { x: x + r * 0.8, y: y + r * 0.34 }], skin[1], 2.8);
+  line(ctx, [{ x: x + r * 0.36, y: y + r * 0.68 }, { x: x + r * 0.66, y: y + r * 0.66 }], skin[1], 2.8);
+  // Moustache + side hair.
+  cel(ctx, [
+    { x: x + r * 0.08, y: y + r * 0.4 }, { x: x + r * 0.88, y: y + r * 0.38 },
+    { x: x + r * 0.82, y: y + r * 0.6 }, { x: x + r * 0.18, y: y + r * 0.58 },
+  ], hair, { base: 3, shadow: 2, light: 4, lineW: 2 });
+  cel(ctx, [
+    { x: x - r - 3, y: y - r * 0.2 }, { x: x - r + 8, y: y - r * 0.14 },
+    { x: x - r + 6, y: y + r * 0.85 }, { x: x - r - 5, y: y + r * 0.72 },
+  ], hair, { base: 3, shadow: 2, light: 4, lineW: 2 });
+  // Hat: wide brim + tall bent cone + gold band.
+  cel(ctx, [
+    { x: x - r - 28, y: y - r * 0.32 }, { x: x - r - 6, y: y - r * 0.64 },
+    { x: x + r + 8, y: y - r * 0.64 }, { x: x + r + 30, y: y - r * 0.28 },
+    { x: x + r + 6, y: y - r * 0.14 }, { x: x - r - 4, y: y - r * 0.14 },
+  ], main, { base: 2, shadow: 1, light: 3, lineW: 2.4 });
+  cel(ctx, [
+    { x: x - r + 2, y: y - r * 0.5 }, { x: x - r * 0.3, y: y - r * 1.95 },
+    { x: x - r * 0.62, y: y - r * 2.55 }, { x: x + r * 0.2, y: y - r * 2.4 },
+    { x: x + r * 0.48, y: y - r * 1.7 }, { x: x + r - 2, y: y - r * 0.5 },
+  ], main, { base: 3, shadow: 2, light: 4, lineW: 2.4 });
+  cel(ctx, [
+    { x: x - r + 2, y: y - r * 0.64 }, { x: x + r - 2, y: y - r * 0.64 },
     { x: x + r - 4, y: y - r * 0.42 }, { x: x - r + 4, y: y - r * 0.42 },
-  ], c.trim);
+  ], [c.trim, c.trim, '#8a6a2a', c.trim, '#ffe9a8', '#ffffff'], { base: 3, shadow: 2, light: 4, lineW: 1.8 });
   ctx.fillStyle = '#fff3c4';
-  ctx.fillRect(x + 14, y - r * 0.58, 5, 5);
-  strokePath(ctx, [{ x: x - 12, y: y - r * 1.8 }, { x: x - 18, y: y - r * 2.3 }], main[5], 3);
+  ctx.fillRect(x + r * 0.4, y - r * 0.6, 5, 5);
+  line(ctx, [{ x: x - r * 0.34, y: y - r * 1.85 }, { x: x - r * 0.52, y: y - r * 2.35 }], main[5], 3, 0.9);
 }
 
-function drawStaff(ctx, f, handPos, foreAngle, flash) {
+function drawStaff(ctx, f, handPos, foreAngle) {
   const c = f.def.colors;
   const ramp = f.def.ramp;
   const move = f.state === STATE.ATTACK ? f.attack : null;
@@ -332,14 +361,11 @@ function drawStaff(ctx, f, handPos, foreAngle, flash) {
   let angle = foreAngle - Math.PI / 2 + 0.15;
   if (f.state === STATE.WIN) angle = -1.5;
   else if (!active) angle = -1.25;
-  // V10: keep the staff raised while casting so the orb never
-  // spears horizontally into the opponent.
   else angle = Math.max(-1.1, Math.min(-0.45, angle));
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
   const at = (t, off = 0) => ({ x: handPos.x + dx * t - dy * off, y: handPos.y + dy * t + dx * off });
   if (active) {
-    // Smooth slash crescent + rune ring.
     ctx.save();
     ctx.globalAlpha = 0.85;
     const cx = handPos.x + dx * 60;
@@ -365,379 +391,329 @@ function drawStaff(ctx, f, handPos, foreAngle, flash) {
     ctx.fillStyle = '#ffffff';
     for (let a = 0; a < TAU; a += Math.PI / 4) ctx.fillRect(ringC.x + Math.cos(a) * 20 - 1, ringC.y + Math.sin(a) * 20 - 1, 3, 3);
   }
-  // V10: shorter forward reach while casting so the orb stays
-  // clear of the opponent's body.
   const topLen = active ? 78 : 104;
   const orbLen = active ? 90 : 116;
   const butt = at(-68, 0);
   const top = at(topLen, 0);
-  strokePath(ctx, [butt, at(30, 0), top], ramp.wood[2], 9);
-  strokePath(ctx, [{ x: butt.x, y: butt.y - 2 }, { x: top.x, y: top.y - 2 }], ramp.wood[4], 2.5);
+  // Shaft with outline + wood grain highlight.
+  line(ctx, [butt, at(30, 0), top], OUT, 11);
+  line(ctx, [butt, at(30, 0), top], ramp.wood[2], 7.5);
+  line(ctx, [at(-60, -2), at(20, -2), at(topLen - 6, -2)], ramp.wood[4], 2.2, 0.9);
   const wrap = at(-8, 0);
   ctx.fillStyle = c.trim;
   ctx.fillRect(wrap.x - 5, wrap.y - 5, 10, 10);
   const orb = at(orbLen, 0);
   for (const sgn of [-1, 1]) {
     const claw = at(topLen, sgn * 12);
-    strokePath(ctx, [claw, orb], c.trim, 4);
+    line(ctx, [claw, orb], c.trim, 4);
   }
-  const og = ctx.createRadialGradient(orb.x - 5, orb.y - 6, 2, orb.x, orb.y, 19);
+  const og = ctx.createRadialGradient(orb.x - 6, orb.y - 7, 2, orb.x, orb.y, 23);
   og.addColorStop(0, '#ffffff');
   og.addColorStop(0.35, '#aef4ff');
   og.addColorStop(0.75, c.accent);
   og.addColorStop(1, '#1c7d94');
   ctx.fillStyle = og;
-  ctx.beginPath(); ctx.arc(orb.x, orb.y, 18, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(orb.x, orb.y, 22, 0, TAU); ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(orb.x, orb.y, 22, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = 'rgba(174, 244, 255, 0.85)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.arc(orb.x, orb.y, 29, 0, TAU); ctx.stroke();
   if (active) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(orb.x - 1, orb.y - 18, 3, 6);
     ctx.fillRect(orb.x - 18, orb.y - 1, 6, 3);
     ctx.fillRect(orb.x + 12, orb.y - 1, 6, 3);
   }
-  void flash;
 }
 
 // ---------------- DWARF ----------------
-function drawDwarf(ctx, f, rig, flash) {
+
+function drawDwarf(ctx, f, rig) {
   const ramp = f.def.ramp;
   const c = f.def.colors;
   const { pelvis, chest, head, armF, armB, legF, legB } = rig;
   const metal = ramp.metal;
   const skin = ramp.skin;
   const hair = ramp.hair;
-  const t = f.animT;
-  const sway = Math.sin(t * 0.07) * 3;
+  const cloth = ramp.clothMain;
 
-  // Back leg + boot.
-  tube(ctx, legB.hip, legB.knee, 22, 16, ramp.pants[1]);
-  tube(ctx, legB.knee, legB.ank, 16, 11, ramp.pants[2]);
-  boot(ctx, legB.ank, ramp.wood);
+  // Back leg + big boot (darker, behind).
+  limb(ctx, legB.hip, legB.knee, 19, 14, ramp.pants, { base: 1, shadow: 0, light: 2, bulge: 0.25 });
+  limb(ctx, legB.knee, legB.ank, 14, 10, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.35 });
+  boot(ctx, legB.ank, ramp.wood, true);
 
-  // Back arm (skin upper, gauntlet forearm).
-  tube(ctx, armB.sh, armB.el, 20, 15, skin[2]);
-  tube(ctx, armB.el, armB.wr, 15, 11, metal[1]);
-  fist(ctx, armB.wr, skin, 1.1);
+  // Back arm: pauldron plate + thick arm + fist.
+  limb(ctx, armB.sh, armB.el, 17, 13, skin, { base: 2, shadow: 1, light: 3, bulge: 0.45 });
+  limb(ctx, armB.el, armB.wr, 13, 10, skin, { base: 2, shadow: 1, light: 3, bulge: 0.4 });
+  fist(ctx, armB.wr, skin, 1.15);
+  cel(ctx, [
+    { x: armB.sh.x - 26, y: armB.sh.y + 8 }, { x: armB.sh.x - 16, y: armB.sh.y - 20 },
+    { x: armB.sh.x + 16, y: armB.sh.y - 21 }, { x: armB.sh.x + 26, y: armB.sh.y + 7 },
+    { x: armB.sh.x + 10, y: armB.sh.y + 16 }, { x: armB.sh.x - 10, y: armB.sh.y + 16 },
+  ], metal, { base: 1, shadow: 0, light: 2, lineW: 2.2 });
 
-  // Red cloth under the armour at the waist (colour contrast).
-  blob(ctx, [
-    { x: pelvis.x - 58, y: pelvis.y - 16 }, { x: pelvis.x + 56, y: pelvis.y - 16 },
-    { x: pelvis.x + 54, y: pelvis.y + 16 }, { x: pelvis.x - 56, y: pelvis.y + 16 },
-  ], ramp.clothMain[2]);
-  // Armour mass: ONE big rounded torso shape.
-  const torsoGrad = grad(ctx, chest.x + 60, chest.y - 20, pelvis.x - 70, pelvis.y + 30, [
-    [0, metal[4]], [0.3, metal[3]], [0.62, metal[2]], [0.88, metal[1]], [1, metal[0]],
-  ]);
-  blob(ctx, [
-    { x: chest.x - 62, y: chest.y - 14 }, { x: chest.x + 58, y: chest.y - 16 },
-    { x: chest.x + 68, y: chest.y + 34 }, { x: pelvis.x + 52, y: pelvis.y + 8 },
-    { x: pelvis.x - 54, y: pelvis.y + 8 }, { x: chest.x - 68, y: chest.y + 30 },
-  ], torsoGrad);
-  // Chest plate: curved inset with specular sweep + clan rune.
-  blob(ctx, [
-    { x: chest.x - 44, y: chest.y - 6 }, { x: chest.x + 42, y: chest.y - 8 },
-    { x: chest.x + 46, y: chest.y + 30 }, { x: chest.x, y: chest.y + 44 },
-    { x: chest.x - 46, y: chest.y + 28 },
-  ], metal[2]);
-  strokePath(ctx, [{ x: chest.x - 30, y: chest.y + 2 }, { x: chest.x - 6, y: chest.y + 10 }], metal[4], 5);
-  strokePath(ctx, [{ x: chest.x + 8, y: chest.y }, { x: chest.x + 30, y: chest.y + 8 }], metal[5], 4);
-  strokePath(ctx, [{ x: chest.x - 10, y: chest.y + 22 }, { x: chest.x + 10, y: chest.y + 22 }], c.accent, 4);
-  strokePath(ctx, [{ x: chest.x, y: chest.y + 16 }, { x: chest.x, y: chest.y + 30 }], c.accent, 4);
-  // Rivets along the chest plate edge + centre seam.
-  ctx.fillStyle = metal[0];
-  for (const [rx, ry] of [[-40, 2], [-20, -4], [0, -6], [20, -4], [40, 2], [-34, 26], [34, 24]]) {
-    ctx.beginPath(); ctx.arc(chest.x + rx, chest.y + ry, 2.4, 0, TAU); ctx.fill();
+  // Torso armour: one broad plate mass, chest to belt.
+  const torsoPts = [
+    { x: chest.x - 58, y: chest.y - 16 }, { x: chest.x + 58, y: chest.y - 16 },
+    { x: chest.x + 64, y: chest.y + 26 }, { x: pelvis.x + 48, y: pelvis.y + 16 },
+    { x: pelvis.x - 48, y: pelvis.y + 16 }, { x: chest.x - 64, y: chest.y + 26 },
+  ];
+  const torsoPath = cel(ctx, torsoPts, metal, { base: 2, shadow: 1, light: 3, lineW: 3 });
+  // Plate seams + bevel light, clipped to the torso.
+  ctx.save();
+  ctx.clip(torsoPath);
+  line(ctx, [{ x: chest.x - 56, y: chest.y + 6 }, { x: chest.x, y: chest.y + 14 }, { x: chest.x + 56, y: chest.y + 6 }], metal[1], 4, 0.9);
+  line(ctx, [{ x: chest.x - 52, y: chest.y + 30 }, { x: chest.x, y: chest.y + 38 }, { x: chest.x + 52, y: chest.y + 30 }], metal[1], 4, 0.9);
+  line(ctx, [{ x: chest.x - 54, y: chest.y - 10 }, { x: chest.x + 54, y: chest.y - 10 }], metal[4], 3.5, 0.95);
+  line(ctx, [{ x: chest.x, y: chest.y - 14 }, { x: chest.x, y: pelvis.y + 14 }], metal[1], 3, 0.7);
+  ctx.restore();
+  // Rivets along the seams.
+  for (const rx of [-44, -22, 0, 22, 44]) {
+    disc(ctx, chest.x + rx, chest.y + 10 + Math.abs(rx) * -0.06, 2.6, metal[4]);
+    disc(ctx, chest.x + rx, chest.y + 34, 2.6, metal[4]);
   }
-  ctx.fillStyle = metal[5];
-  for (const [rx, ry] of [[-40, 1], [0, -7], [40, 1]]) {
-    ctx.beginPath(); ctx.arc(chest.x + rx, chest.y + ry, 1, 0, TAU); ctx.fill();
-  }
-  strokePath(ctx, [{ x: chest.x - 2, y: chest.y - 4 }, { x: chest.x - 2, y: chest.y + 40 }], metal[1], 2.5, 0.8);
-  // Lower plate curves (not straight bands): two curved seams.
-  strokePath(ctx, [
-    { x: chest.x - 58, y: chest.y + 48 }, { x: chest.x, y: chest.y + 58 }, { x: chest.x + 56, y: chest.y + 46 },
-  ], metal[0], 3, 0.8);
-  strokePath(ctx, [
-    { x: pelvis.x - 52, y: pelvis.y - 8 }, { x: pelvis.x, y: pelvis.y }, { x: pelvis.x + 50, y: pelvis.y - 10 },
-  ], c.trim, 3, 0.9);
-  // Tassets: overlapping skirt plates.
-  for (const sgn of [-1, 0, 1]) {
-    const tx = pelvis.x + sgn * 34;
-    blob(ctx, [
-      { x: tx - 20, y: pelvis.y + 4 }, { x: tx + 20, y: pelvis.y + 4 },
-      { x: tx + 15 + sway, y: pelvis.y + 38 }, { x: tx - 15 + sway, y: pelvis.y + 38 },
-    ], metal[2]);
-    strokePath(ctx, [{ x: tx - 13 + sway, y: pelvis.y + 33 }, { x: tx + 13 + sway, y: pelvis.y + 33 }], c.trim, 3);
-  }
-  // Belt.
-  blob(ctx, [
-    { x: pelvis.x - 54, y: pelvis.y - 4 }, { x: pelvis.x + 52, y: pelvis.y - 4 },
-    { x: pelvis.x + 52, y: pelvis.y + 8 }, { x: pelvis.x - 54, y: pelvis.y + 8 },
-  ], ramp.wood[2]);
-  blob(ctx, [
-    { x: pelvis.x, y: pelvis.y - 8 }, { x: pelvis.x + 11, y: pelvis.y + 2 },
-    { x: pelvis.x, y: pelvis.y + 12 }, { x: pelvis.x - 11, y: pelvis.y + 2 },
-  ], c.accent);
+  // Gold chest emblem: hammer sigil in a diamond.
+  cel(ctx, [
+    { x: chest.x, y: chest.y + 16 }, { x: chest.x + 15, y: chest.y + 30 },
+    { x: chest.x, y: chest.y + 44 }, { x: chest.x - 15, y: chest.y + 30 },
+  ], [c.trim, c.trim, '#8a6a2a', c.trim, '#ffe9a8', '#ffffff'], { base: 3, shadow: 2, light: 4, lineW: 1.8 });
 
-  // Pauldrons: big smooth domes merged into the shoulders.
-  for (const shP of [armB.sh, armF.sh]) {
-    blob(ctx, [
-      { x: shP.x - 34, y: shP.y + 16 }, { x: shP.x - 28, y: shP.y - 18 },
-      { x: shP.x, y: shP.y - 30 }, { x: shP.x + 28, y: shP.y - 18 },
-      { x: shP.x + 34, y: shP.y + 16 }, { x: shP.x, y: shP.y + 24 },
-    ], grad(ctx, shP.x + 20, shP.y - 30, shP.x - 20, shP.y + 24, [[0, metal[3]], [0.6, metal[2]], [1, metal[1]]]));
-    strokePath(ctx, [{ x: shP.x - 16, y: shP.y - 16 }, { x: shP.x + 4, y: shP.y - 22 }], metal[5], 4);
-    strokePath(ctx, [{ x: shP.x - 30, y: shP.y + 12 }, { x: shP.x, y: shP.y + 20 }, { x: shP.x + 30, y: shP.y + 12 }], c.trim, 3);
-    // Engraved arcs + rim rivets on the dome.
-    strokePath(ctx, [{ x: shP.x - 22, y: shP.y - 8 }, { x: shP.x, y: shP.y - 14 }, { x: shP.x + 22, y: shP.y - 8 }], metal[1], 2, 0.8);
-    ctx.fillStyle = metal[0];
-    for (const rx of [-26, -13, 0, 13, 26]) {
-      ctx.beginPath(); ctx.arc(shP.x + rx, shP.y + 14 + Math.abs(rx) * -0.15, 2, 0, TAU); ctx.fill();
-    }
-  }
-  // Red clan rune on the front pauldron.
-  strokePath(ctx, [
-    { x: armF.sh.x - 10, y: armF.sh.y - 2 }, { x: armF.sh.x + 8, y: armF.sh.y - 8 },
-    { x: armF.sh.x + 12, y: armF.sh.y + 4 }, { x: armF.sh.x - 2, y: armF.sh.y + 8 },
-  ], c.accent, 4);
-
-  // Beard: one braided mass over the chest.
-  const beardGrad = grad(ctx, head.x, head.y, chest.x, pelvis.y, [[0, hair[4]], [0.55, hair[3]], [1, hair[2]]]);
-  blob(ctx, [
-    { x: head.x - 30, y: head.y + 14 }, { x: head.x + 30, y: head.y + 12 },
-    { x: chest.x + 24, y: chest.y + 52 }, { x: chest.x + 6, y: pelvis.y + 2 },
-    { x: chest.x - 18, y: chest.y + 54 },
-  ], beardGrad);
-  for (let i = 0; i < 4; i++) {
-    const by = lerp(head.y + 30, pelvis.y - 16, i / 3);
-    strokePath(ctx, [{ x: chest.x - 16, y: by }, { x: chest.x + 14, y: by + 7 }], hair[1], 3, 0.8);
-    strokePath(ctx, [{ x: chest.x - 16, y: by + 7 }, { x: chest.x + 14, y: by }], hair[4], 2.5, 0.8);
-  }
-  // Beard strand texture + gold braid rings.
-  for (const bx of [-14, -5, 4, 13]) {
-    strokePath(ctx, [
-      { x: head.x + bx, y: head.y + 26 },
-      { x: chest.x + bx * 0.8, y: chest.y + 56 },
-      { x: chest.x + bx * 0.4, y: pelvis.y - 8 },
-    ], hair[1], 2, 0.6);
-  }
+  // Belt + big buckle.
+  cel(ctx, [
+    { x: pelvis.x - 50, y: pelvis.y + 8 }, { x: pelvis.x + 50, y: pelvis.y + 8 },
+    { x: pelvis.x + 52, y: pelvis.y + 24 }, { x: pelvis.x - 52, y: pelvis.y + 24 },
+  ], ramp.wood, { base: 2, shadow: 1, light: 3, lineW: 2.2 });
   ctx.strokeStyle = c.trim;
-  ctx.lineWidth = 2.5;
-  for (const ry of [0.35, 0.62]) {
-    const yy = lerp(head.y + 30, pelvis.y - 10, ry);
-    ctx.beginPath(); ctx.arc(chest.x - 1, yy, 5, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 3;
+  ctx.strokeRect(pelvis.x - 16, pelvis.y + 9, 32, 14);
+  // Red tunic skirt below the belt.
+  cel(ctx, [
+    { x: pelvis.x - 46, y: pelvis.y + 22 }, { x: pelvis.x + 46, y: pelvis.y + 22 },
+    { x: pelvis.x + 40, y: pelvis.y + 52 }, { x: pelvis.x + 14, y: pelvis.y + 46 },
+    { x: pelvis.x - 12, y: pelvis.y + 52 }, { x: pelvis.x - 40, y: pelvis.y + 46 },
+  ], cloth, { base: 3, shadow: 2, light: 4, lineW: 2.2 });
+
+  // Front leg + boot.
+  limb(ctx, legF.hip, legF.knee, 20, 14.5, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.3 });
+  limb(ctx, legF.knee, legF.ank, 14.5, 10.5, ramp.pants, { base: 3, shadow: 2, light: 4, bulge: 0.4 });
+  boot(ctx, legF.ank, ramp.wood, true);
+
+  // Beard: big braided mass, split into two points at the tip.
+  const beardPath = cel(ctx, [
+    { x: head.x - 42, y: head.y + 6 }, { x: head.x + 42, y: head.y + 4 },
+    { x: head.x + 36, y: head.y + 58 }, { x: head.x + 22, y: head.y + 100 },
+    { x: head.x + 6, y: head.y + 82 }, { x: head.x - 8, y: head.y + 102 },
+    { x: head.x - 24, y: head.y + 80 }, { x: head.x - 36, y: head.y + 56 },
+  ], hair, { base: 3, shadow: 2, light: 4, lineW: 2.4 });
+  ctx.save();
+  ctx.clip(beardPath);
+  for (const bx of [-30, -18, -6, 6, 18, 30]) {
+    line(ctx, [
+      { x: head.x + bx, y: head.y + 12 },
+      { x: head.x + bx * 0.88, y: head.y + 50 },
+      { x: head.x + bx * 0.55, y: head.y + 92 },
+    ], hair[1], 3.4, 0.8);
+    line(ctx, [
+      { x: head.x + bx + 5, y: head.y + 14 },
+      { x: head.x + bx * 0.88 + 5, y: head.y + 50 },
+      { x: head.x + bx * 0.55 + 5, y: head.y + 90 },
+    ], hair[4], 2.2, 0.6);
   }
-  blob(ctx, [
-    { x: chest.x - 8, y: pelvis.y - 14 }, { x: chest.x + 10, y: pelvis.y - 14 },
-    { x: chest.x + 8, y: pelvis.y - 2 }, { x: chest.x - 6, y: pelvis.y - 2 },
-  ], metal[3]);
+  ctx.restore();
+  // Braid bands: gold arcs across the beard, not full rings.
+  for (const ry of [38, 62]) {
+    line(ctx, [
+      { x: head.x - 30 + ry * 0.08, y: head.y + ry },
+      { x: head.x, y: head.y + ry + 6 },
+      { x: head.x + 30 - ry * 0.08, y: head.y + ry },
+    ], c.trim, 4.5);
+  }
 
-  // Warm rim light on the back pauldron edge.
-  strokePath(ctx, [
-    { x: armB.sh.x - 30, y: armB.sh.y - 6 }, { x: armB.sh.x - 34, y: armB.sh.y + 14 },
-  ], RIM, 3.5, 0.9);
-  // Front leg.
-  tube(ctx, legF.hip, legF.knee, 24, 17, ramp.pants[2]);
-  tube(ctx, legF.knee, legF.ank, 17, 12, ramp.pants[3]);
-  boot(ctx, legF.ank, ramp.wood);
-
-  // Head + helmet.
   drawDwarfHead(ctx, f, head, skin, hair, metal, c);
 
-  // Front arm + hammer.
-  tube(ctx, armF.sh, armF.el, 22, 16, skin[3]);
-  tube(ctx, armF.el, armF.wr, 16, 12, metal[2]);
-  strokePath(ctx, [{ x: armF.el.x + 4, y: armF.el.y - 8 }, { x: armF.wr.x - 4, y: armF.wr.y - 6 }], metal[4], 3);
-  drawHammer(ctx, f, armF.wr, armF.a2, flash);
-  fist(ctx, armF.wr, skin, 1.15);
+  // Rim light on the back shoulder + helm edge.
+  line(ctx, [
+    { x: chest.x - 62, y: chest.y + 24 }, { x: chest.x - 58, y: chest.y - 14 },
+    { x: head.x - 38, y: head.y - 18 },
+  ], RIM, 3.2, 0.85);
+
+  // Front arm: layered pauldron, thick arm, bracer, hammer, fist.
+  const pauldron = (cx, cy, r, tone) => cel(ctx, [
+    { x: cx - r, y: cy + r * 0.3 }, { x: cx - r * 0.6, y: cy - r * 0.75 },
+    { x: cx + r * 0.55, y: cy - r * 0.8 }, { x: cx + r, y: cy + r * 0.25 },
+    { x: cx + r * 0.4, y: cy + r * 0.62 }, { x: cx - r * 0.4, y: cy + r * 0.62 },
+  ], metal, { base: tone, shadow: tone - 1, light: Math.min(4, tone + 1), lineW: 2.4 });
+  limb(ctx, armF.sh, armF.el, 18, 14, skin, { base: 3, shadow: 2, light: 4, bulge: 0.5 });
+  pauldron(armF.sh.x, armF.sh.y, 30, 2);
+  pauldron(armF.sh.x + 2, armF.sh.y - 6, 24, 3);
+  disc(ctx, armF.sh.x + 2, armF.sh.y - 10, 3, metal[4]);
+  limb(ctx, armF.el, armF.wr, 14, 11, skin, { base: 3, shadow: 2, light: 4, bulge: 0.45 });
+  // Steel bracer on the forearm.
+  const brA = { x: lerp(armF.el.x, armF.wr.x, 0.35), y: lerp(armF.el.y, armF.wr.y, 0.35) };
+  const brB = { x: lerp(armF.el.x, armF.wr.x, 0.85), y: lerp(armF.el.y, armF.wr.y, 0.85) };
+  limb(ctx, brA, brB, 15.5, 13.5, metal, { base: 2, shadow: 1, light: 3, bulge: 0.05, lineW: 2 });
+  drawHammer(ctx, f, armF.wr, armF.a2);
+  fist(ctx, armF.wr, skin, 1.2);
 }
 
 function drawDwarfHead(ctx, f, head, skin, hair, metal, c) {
   const { x, y } = head;
-  const r = 44;
+  const r = head.r || 44;
   const hurt = f.state === STATE.HITSTUN;
-  // Face.
-  blob(ctx, [
-    { x: x - r, y: y - r * 0.3 }, { x: x - r * 0.5, y: y - r * 0.9 },
-    { x: x + r * 0.5, y: y - r * 0.9 }, { x: x + r, y: y - r * 0.2 },
-    { x: x + r * 0.8, y: y + r * 0.5 }, { x: x + r * 0.3, y: y + r * 0.9 },
-    { x: x - r * 0.4, y: y + r * 0.85 }, { x: x - r * 0.9, y: y + r * 0.4 },
-  ], grad(ctx, x + r, y - r, x - r, y + r, [[0, skin[4]], [0.55, skin[3]], [1, skin[2]]]));
-  // Big nose, eye, brow.
-  blob(ctx, [
-    { x: x + r * 0.55, y: y + 2 }, { x: x + r * 0.85, y: y + 6 },
-    { x: x + r * 0.8, y: y + 16 }, { x: x + r * 0.5, y: y + 14 },
-  ], skin[4]);
+  // Broad skull with heavy jaw and nose bump.
+  cel(ctx, [
+    { x: x - r * 0.98, y: y - r * 0.3 }, { x: x - r * 0.6, y: y - r * 0.92 },
+    { x: x + r * 0.5, y: y - r * 0.98 }, { x: x + r * 0.95, y: y - r * 0.4 },
+    { x: x + r * 1.04, y: y + r * 0.08 }, { x: x + r * 0.85, y: y + r * 0.38 },
+    { x: x + r * 0.7, y: y + r * 0.72 }, { x: x + r * 0.28, y: y + r },
+    { x: x - r * 0.45, y: y + r * 0.95 }, { x: x - r * 0.9, y: y + r * 0.45 },
+  ], skin, { base: 3, shadow: 2, light: 4, lineW: 2.4 });
+  // Cheek shadow + ear.
+  cel(ctx, [
+    { x: x + r * 0.4, y: y + r * 0.2 }, { x: x + r * 0.74, y: y + r * 0.26 },
+    { x: x + r * 0.58, y: y + r * 0.56 }, { x: x + r * 0.34, y: y + r * 0.46 },
+  ], skin, { base: 2, shadow: 1, light: 3, outline: false });
+  cel(ctx, [
+    { x: x - r * 0.6, y: y + r * 0.04 }, { x: x - r * 0.34, y: y },
+    { x: x - r * 0.36, y: y + r * 0.32 }, { x: x - r * 0.6, y: y + r * 0.32 },
+  ], skin, { base: 2, shadow: 1, light: 3, lineW: 1.8 });
+  // Eye under a heavy brow ridge.
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.ellipse(x + r * 0.4, y - 4, 7, 5, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#160f20';
-  ctx.beginPath(); ctx.ellipse(x + r * 0.5, y - 4, 3.4, 4, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + r * 0.46, y - r * 0.02, r * 0.2, r * 0.13, 0, 0, TAU); ctx.fill();
+  disc(ctx, x + r * 0.54, y - r * 0.02, r * 0.085, '#3a1c08');
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x + r * 0.4, y - 7, 3, 3);
-  strokePath(ctx, [{ x: x + r * 0.12, y: y - 14 + (hurt ? 4 : 0) }, { x: x + r * 0.68, y: y - 16 + (hurt ? 2 : 0) }], '#2a1408', 5);
-  // Ear + cheek shading + mouth line under the moustache.
-  blob(ctx, [
-    { x: x - r * 0.58, y: y + 2 }, { x: x - r * 0.32, y: y },
-    { x: x - r * 0.34, y: y + 12 }, { x: x - r * 0.58, y: y + 12 },
-  ], skin[2]);
-  blob(ctx, [
-    { x: x + r * 0.4, y: y + 14 }, { x: x + r * 0.72, y: y + 16 },
-    { x: x + r * 0.58, y: y + 24 }, { x: x + r * 0.36, y: y + 21 },
-  ], skin[2]);
-  strokePath(ctx, [{ x: x + r * 0.32, y: y + r * 0.68 }, { x: x + r * 0.66, y: y + r * 0.66 }], skin[1], 3);
-  // Moustache.
-  blob(ctx, [
-    { x: x + r * 0.05, y: y + r * 0.4 }, { x: x + r * 0.9, y: y + r * 0.38 },
-    { x: x + r * 0.85, y: y + r * 0.6 }, { x: x + r * 0.15, y: y + r * 0.58 },
-  ], hair[3]);
-  strokePath(ctx, [{ x: x + r * 0.15, y: y + r * 0.48 }, { x: x + r * 0.8, y: y + r * 0.48 }], hair[1], 2.5);
-  // Beard sides framing the jaw.
-  blob(ctx, [
-    { x: x - r - 2, y: y + 8 }, { x: x - r + 14, y: y + 10 },
-    { x: x - r + 10, y: y + r * 0.95 }, { x: x - r - 4, y: y + r * 0.9 },
-  ], hair[2]);
-  blob(ctx, [
-    { x: x + r - 12, y: y + 10 }, { x: x + r + 2, y: y + 8 },
-    { x: x + r + 4, y: y + r * 0.9 }, { x: x + r - 10, y: y + r * 0.95 },
-  ], hair[2]);
-  // Helmet dome + ridge + specular.
-  blob(ctx, [
-    { x: x - r - 6, y: y - 8 }, { x: x - r * 0.6, y: y - r - 8 },
-    { x: x, y: y - r - 16 }, { x: x + r * 0.6, y: y - r - 8 },
-    { x: x + r + 6, y: y - 8 }, { x: x + r * 0.5, y: y - 2 }, { x: x - r * 0.5, y: y - 2 },
-  ], grad(ctx, x + r, y - r - 16, x - r, y, [[0, metal[4]], [0.5, metal[3]], [1, metal[1]]]));
-  strokePath(ctx, [{ x: x - r * 0.5, y: y - r - 6 }, { x: x + r * 0.3, y: y - r - 12 }], metal[5], 4);
-  // Trim band + brow gem.
-  blob(ctx, [
-    { x: x - r - 7, y: y - 10 }, { x: x + r + 7, y: y - 10 },
-    { x: x + r + 6, y: y - 2 }, { x: x - r - 6, y: y - 2 },
-  ], c.trim);
-  blob(ctx, [
-    { x: x + 4, y: y - 16 }, { x: x + 14, y: y - 6 }, { x: x + 4, y: y + 4 }, { x: x - 6, y: y - 6 },
-  ], c.accent);
-  ctx.fillStyle = '#ffb08a';
-  ctx.fillRect(x + 2, y - 10, 4, 4);
-  // Red crest plume.
-  blob(ctx, [
-    { x: x - 7, y: y - r - 34 }, { x: x + 7, y: y - r - 34 },
-    { x: x + 6, y: y - r - 8 }, { x: x - 6, y: y - r - 8 },
-  ], c.accent);
-  strokePath(ctx, [{ x: x - 2, y: y - r - 32 }, { x: x - 2, y: y - r - 10 }], '#ff7a52', 3);
-  strokePath(ctx, [{ x: x, y: y - r - 30 }, { x: x, y: y - r - 10 }], c.trim, 2.5);
-  // Cheek guards.
-  for (const sgn of [-1, 1]) {
-    const gx = x + sgn * (r - 2);
-    blob(ctx, [
-      { x: gx - 9, y: y - 4 }, { x: gx + 9, y: y - 4 },
-      { x: gx + 7, y: y + 30 }, { x: gx - 7, y: y + 30 },
-    ], metal[2]);
-    ctx.fillStyle = metal[5];
-    ctx.fillRect(gx - 1, y + 8, 3, 3);
-    ctx.fillStyle = metal[0];
-    ctx.fillRect(gx - 1, y + 20, 3, 3);
-  }
+  ctx.fillRect(x + r * 0.47, y - r * 0.1, 3.5, 3.5);
+  line(ctx, [
+    { x: x + r * 0.12, y: y - r * 0.3 + (hurt ? 5 : 0) },
+    { x: x + r * 0.76, y: y - r * 0.36 + (hurt ? 2 : 0) },
+  ], hair[1], 6);
+  // Nose + mouth line above the beard.
+  line(ctx, [{ x: x + r * 1.0, y: y + r * 0.1 }, { x: x + r * 0.82, y: y + r * 0.36 }], skin[1], 3);
+  line(ctx, [{ x: x + r * 0.38, y: y + r * 0.6 }, { x: x + r * 0.68, y: y + r * 0.58 }], skin[1], 3);
+  // Helm: steel dome + brim band + nose guard + layered plume.
+  cel(ctx, [
+    { x: x - r * 1.02, y: y - r * 0.28 }, { x: x - r * 0.62, y: y - r * 1.02 },
+    { x: x + r * 0.5, y: y - r * 1.1 }, { x: x + r * 0.98, y: y - r * 0.5 },
+    { x: x + r * 1.0, y: y - r * 0.24 }, { x: x - r * 1.0, y: y - r * 0.22 },
+  ], metal, { base: 2, shadow: 1, light: 3, lineW: 2.4 });
+  line(ctx, [{ x: x - r * 0.7, y: y - r * 0.86 }, { x: x + r * 0.2, y: y - r * 1.02 }], metal[4], 3.5, 0.95);
+  cel(ctx, [
+    { x: x - r * 1.02, y: y - r * 0.3 }, { x: x + r * 1.0, y: y - r * 0.32 },
+    { x: x + r * 1.0, y: y - r * 0.16 }, { x: x - r * 1.02, y: y - r * 0.14 },
+  ], [c.trim, c.trim, '#8a6a2a', c.trim, '#ffe9a8', '#ffffff'], { base: 3, shadow: 2, light: 4, lineW: 1.8 });
+  cel(ctx, [
+    { x: x + r * 0.86, y: y - r * 0.2 }, { x: x + r * 1.02, y: y - r * 0.2 },
+    { x: x + r * 1.0, y: y + r * 0.3 }, { x: x + r * 0.88, y: y + r * 0.3 },
+  ], metal, { base: 3, shadow: 2, light: 4, lineW: 1.8 });
+  // Plume: three layered feather shapes sweeping back.
+  const plume = (off, len, tone) => cel(ctx, [
+    { x: x - r * 0.1 + off, y: y - r * 1.02 },
+    { x: x - r * 0.5 + off, y: y - r * (1.02 + len) },
+    { x: x - r * 0.85 + off, y: y - r * (0.95 + len * 0.7) },
+    { x: x - r * 0.55 + off, y: y - r * 0.8 },
+  ], f.def.ramp.clothMain, { base: tone, shadow: tone - 1, light: Math.min(5, tone + 1), lineW: 2 });
+  plume(-10, 0.55, 2);
+  plume(2, 0.72, 3);
+  plume(14, 0.58, 4);
+  disc(ctx, x - r * 0.05, y - r * 1.0, 4, c.trim);
 }
 
-function drawHammer(ctx, f, handPos, foreAngle, flash) {
+function drawHammer(ctx, f, handPos, foreAngle) {
   const c = f.def.colors;
   const ramp = f.def.ramp;
   const move = f.state === STATE.ATTACK ? f.attack : null;
   const active = move && f.stateT >= move.startup && f.stateT < move.startup + move.active;
-  let angle = foreAngle - Math.PI / 2 + 0.1;
-  if (f.state === STATE.WIN) angle = -1.35;
-  else if (!active) angle = -0.5;
-  else angle = Math.max(-0.6, Math.min(0.85, angle));
+  let angle = foreAngle - Math.PI / 2 + 0.15;
+  if (f.state === STATE.WIN) angle = -1.5;
+  else if (!active) angle = -1.25;
+  else angle = Math.max(-1.1, Math.min(-0.45, angle));
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
   const at = (t, off = 0) => ({ x: handPos.x + dx * t - dy * off, y: handPos.y + dy * t + dx * off });
   if (active) {
     ctx.save();
-    ctx.globalAlpha = 0.85;
-    const cx = handPos.x + dx * 60;
-    const cy = handPos.y + dy * 60;
+    ctx.globalAlpha = 0.8;
+    const cx = handPos.x + dx * 70;
+    const cy = handPos.y + dy * 70;
     const band = (r0, r1, color) => {
       ctx.beginPath();
-      ctx.arc(cx, cy, r1, -1.15, 0.55);
-      ctx.arc(cx, cy, r0, 0.55, -1.15, true);
+      ctx.arc(cx, cy, r1, -1.2, 0.5);
+      ctx.arc(cx, cy, r0, 0.5, -1.2, true);
       ctx.closePath();
       ctx.fillStyle = color;
       ctx.fill();
     };
-    band(72, 96, '#8c2f22');
-    band(80, 92, '#ffb03a');
-    band(84, 87, '#ffffff');
+    band(58, 78, '#8a4a12');
+    band(66, 75, '#ffb03a');
+    band(69, 72, '#ffffff');
     ctx.restore();
   }
-  const butt = at(-32, 0);
-  const headBase = at(80, 0);
-  strokePath(ctx, [butt, at(30, 0), headBase], ramp.wood[2], 13);
-  strokePath(ctx, [{ x: butt.x, y: butt.y - 3 }, { x: headBase.x, y: headBase.y - 3 }], ramp.wood[4], 3);
-  const grip = at(4, 0);
-  ctx.fillStyle = ramp.wood[0];
-  ctx.fillRect(grip.x - 6, grip.y - 6, 12, 12);
-  // Huge steel block head with gold bands + clan rune.
-  const headPts = [at(72, -26), at(120, -26), at(130, -14), at(130, 14), at(120, 26), at(72, 26), at(64, 14), at(64, -14)];
-  blob(ctx, headPts, grad(ctx, headBase.x, headBase.y - 26, headBase.x, headBase.y + 26, [[0, ramp.metal[3]], [0.55, ramp.metal[2]], [1, ramp.metal[1]]]));
-  const hi = [at(76, -26), at(116, -26), at(122, -16), at(80, -16)];
-  blob(ctx, hi, ramp.metal[3]);
-  const band0 = at(84, -22); const band1 = at(84, 22);
-  strokePath(ctx, [band0, band1], c.trim, 4);
-  const band2 = at(112, -22); const band3 = at(112, 22);
-  strokePath(ctx, [band2, band3], ramp.metal[1], 4);
-  const face = at(98, 0);
-  strokePath(ctx, [{ x: face.x - 8, y: face.y }, { x: face.x + 8, y: face.y }], c.accent, 4);
-  strokePath(ctx, [{ x: face.x, y: face.y - 8 }, { x: face.x, y: face.y + 8 }], c.accent, 4);
-  const glint = at(120, -10);
-  ctx.fillStyle = ramp.metal[5];
-  ctx.fillRect(glint.x - 2, glint.y - 2, 4, 4);
-  if (active) {
-    const tip = at(124, 0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(tip.x - 2, tip.y - 2, 4, 4);
+  const butt = at(-46, 0);
+  const top = at(96, 0);
+  line(ctx, [butt, at(20, 0), top], OUT, 13);
+  line(ctx, [butt, at(20, 0), top], ramp.wood[2], 9);
+  line(ctx, [at(-38, -2.5), at(20, -2.5), at(88, -2.5)], ramp.wood[4], 2.4, 0.9);
+  // Grip wraps.
+  for (const gt of [-30, -14, 2]) {
+    const gp = at(gt, 0);
+    line(ctx, [{ x: gp.x - dy * 6, y: gp.y + dx * 6 }, { x: gp.x + dy * 6, y: gp.y - dx * 6 }], ramp.wood[1], 4);
   }
-  void flash;
+  // Hammer head: cel steel block with bevel + gold band + rune.
+  const headC = at(104, 0);
+  const hw = 38;
+  const hh = 24;
+  const corner = (along, off) => ({ x: headC.x + dx * along - dy * off, y: headC.y + dy * along + dx * off });
+  cel(ctx, [corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh)], ramp.metal,
+    { base: 2, shadow: 1, light: 3, lineW: 2.6 });
+  line(ctx, [corner(-hw + 3, -hh + 3), corner(hw - 3, -hh + 3)], ramp.metal[4], 3.5, 0.95);
+  line(ctx, [corner(-8, -hh), corner(-8, hh)], c.trim, 5);
+  line(ctx, [corner(10, -hh), corner(10, hh)], c.trim, 5);
+  const rune = corner(1, 0);
+  ctx.strokeStyle = '#ffb03a';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(rune.x - 5, rune.y - 8);
+  ctx.lineTo(rune.x + 5, rune.y);
+  ctx.lineTo(rune.x - 5, rune.y + 8);
+  ctx.stroke();
 }
 
-// ---------------- DOWN BODY (KO / knockdown) ----------------
+// ---------------- DOWN FIGURE (KO) ----------------
+
 function drawDownFigure(ctx, f) {
   const ramp = f.def.ramp;
   const c = f.def.colors;
   const skin = ramp.skin;
-  // One lying mass: body shape along the ground, head at the
-  // facing end, limbs sprawled but merged into the mass.
-  const bodyGrad = f.id === 'wizard'
-    ? grad(ctx, 60, -60, -80, 0, [[0, ramp.clothMain[3]], [1, ramp.clothMain[1]]])
-    : grad(ctx, 60, -60, -80, 0, [[0, ramp.metal[2]], [1, ramp.metal[1]]]);
-  blob(ctx, [
-    { x: -110, y: -6 }, { x: -98, y: -38 }, { x: -40, y: -54 },
-    { x: 30, y: -56 }, { x: 68, y: -38 }, { x: 72, y: -8 },
-    { x: 20, y: 0 }, { x: -60, y: 0 },
-  ], bodyGrad);
-  // Sprawled legs merged at the back end.
-  tube(ctx, { x: -70, y: -18 }, { x: -118, y: -12 }, 16, 11, ramp.pants[2]);
-  tube(ctx, { x: -66, y: -26 }, { x: -104, y: -30 }, 17, 12, ramp.pants[1]);
-  boot(ctx, { x: -122, y: 0 }, ramp.wood);
-  // Arm flung forward.
-  tube(ctx, { x: 40, y: -34 }, { x: 78, y: -20 }, 13, 9, skin[2]);
-  fist(ctx, { x: 84, y: -16 }, skin, 0.95);
+  const bodyRamp = f.id === 'wizard' ? ramp.clothMain : ramp.metal;
+  cel(ctx, [
+    { x: -112, y: -6 }, { x: -100, y: -38 }, { x: -42, y: -55 },
+    { x: 30, y: -57 }, { x: 68, y: -39 }, { x: 74, y: -8 },
+    { x: 20, y: 0 }, { x: -62, y: 0 },
+  ], bodyRamp, { base: 2, shadow: 1, light: 3, lineW: 2.6 });
+  limb(ctx, { x: -70, y: -18 }, { x: -118, y: -12 }, 15, 10.5, ramp.pants, { base: 2, shadow: 1, light: 3, bulge: 0.2 });
+  limb(ctx, { x: -66, y: -27 }, { x: -104, y: -31 }, 16, 11, ramp.pants, { base: 1, shadow: 0, light: 2, bulge: 0.2 });
+  boot(ctx, { x: -122, y: 0 }, ramp.wood, f.id === 'dwarf');
+  limb(ctx, { x: 40, y: -34 }, { x: 78, y: -20 }, 12, 8.5, skin, { base: 2, shadow: 1, light: 3, bulge: 0.25 });
+  fist(ctx, { x: 85, y: -16 }, skin, 0.95);
   if (f.id === 'wizard') {
-    // Robe folds + beard spilling from the head end.
-    for (const fx of [-60, -30, 0]) {
-      strokePath(ctx, [{ x: fx, y: -38 }, { x: fx + 6, y: -8 }], ramp.clothMain[1], 3, 0.8);
+    for (const fx of [-58, -28, 2]) {
+      line(ctx, [{ x: fx, y: -40 }, { x: fx + 6, y: -9 }], ramp.clothMain[1], 3.4, 0.8);
     }
-    blob(ctx, [
-      { x: 52, y: -34 }, { x: 88, y: -30 }, { x: 92, y: -8 }, { x: 58, y: -6 },
-    ], ramp.hair[3]);
-    // Head on its side with hat fallen back.
-    blob(ctx, [
-      { x: 62, y: -44 }, { x: 92, y: -40 }, { x: 96, y: -16 }, { x: 70, y: -10 }, { x: 60, y: -26 },
-    ], skin[3]);
-    strokePath(ctx, [{ x: 78, y: -30 }, { x: 88, y: -20 }], '#160f20', 3);
-    strokePath(ctx, [{ x: 88, y: -30 }, { x: 78, y: -20 }], '#160f20', 3);
-    blob(ctx, [
-      { x: 52, y: -46 }, { x: 84, y: -52 }, { x: 96, y: -44 }, { x: 64, y: -38 },
-    ], ramp.clothMain[2]);
-    // Dropped staff beside the body.
-    strokePath(ctx, [{ x: 20, y: -4 }, { x: 110, y: -10 }], ramp.wood[2], 6);
+    cel(ctx, [
+      { x: 52, y: -34 }, { x: 88, y: -30 }, { x: 93, y: -8 }, { x: 58, y: -6 },
+    ], ramp.hair, { base: 3, shadow: 2, light: 4, lineW: 2 });
+    cel(ctx, [
+      { x: 62, y: -45 }, { x: 92, y: -41 }, { x: 97, y: -16 }, { x: 70, y: -10 }, { x: 60, y: -27 },
+    ], skin, { base: 3, shadow: 2, light: 4, lineW: 2.2 });
+    line(ctx, [{ x: 78, y: -31 }, { x: 88, y: -21 }], '#160f20', 3);
+    line(ctx, [{ x: 88, y: -31 }, { x: 78, y: -21 }], '#160f20', 3);
+    cel(ctx, [
+      { x: 50, y: -47 }, { x: 84, y: -54 }, { x: 97, y: -45 }, { x: 63, y: -38 },
+    ], ramp.clothMain, { base: 2, shadow: 1, light: 3, lineW: 2 });
+    line(ctx, [{ x: 20, y: -4 }, { x: 110, y: -10 }], OUT, 8);
+    line(ctx, [{ x: 20, y: -4 }, { x: 110, y: -10 }], ramp.wood[2], 5.5);
     const og = ctx.createRadialGradient(114, -11, 2, 116, -10, 12);
     og.addColorStop(0, '#ffffff');
     og.addColorStop(0.5, '#aef4ff');
@@ -745,28 +721,27 @@ function drawDownFigure(ctx, f) {
     ctx.fillStyle = og;
     ctx.beginPath(); ctx.arc(116, -10, 11, 0, TAU); ctx.fill();
   } else {
-    // Armour plate curve + beard mass.
-    strokePath(ctx, [{ x: -30, y: -40 }, { x: 20, y: -34 }], ramp.metal[3], 4);
-    strokePath(ctx, [{ x: -20, y: -30 }, { x: 30, y: -26 }], c.trim, 3);
-    blob(ctx, [
-      { x: 48, y: -36 }, { x: 86, y: -32 }, { x: 90, y: -10 }, { x: 54, y: -8 },
-    ], ramp.hair[2]);
-    blob(ctx, [
-      { x: 60, y: -46 }, { x: 92, y: -42 }, { x: 98, y: -18 }, { x: 72, y: -12 }, { x: 58, y: -28 },
-    ], skin[3]);
-    strokePath(ctx, [{ x: 78, y: -32 }, { x: 88, y: -22 }], '#160f20', 3);
-    strokePath(ctx, [{ x: 88, y: -32 }, { x: 78, y: -22 }], '#160f20', 3);
-    blob(ctx, [
-      { x: 56, y: -48 }, { x: 88, y: -52 }, { x: 98, y: -42 }, { x: 66, y: -38 },
-    ], ramp.metal[2]);
-    blob(ctx, [
-      { x: 70, y: -58 }, { x: 80, y: -58 }, { x: 79, y: -48 }, { x: 71, y: -48 },
-    ], c.accent);
-    // Dropped hammer beside the body.
-    strokePath(ctx, [{ x: 30, y: -6 }, { x: 96, y: -12 }], ramp.wood[2], 8);
-    blob(ctx, [
-      { x: 88, y: -26 }, { x: 118, y: -24 }, { x: 120, y: -6 }, { x: 90, y: -4 },
-    ], ramp.metal[2]);
+    line(ctx, [{ x: -30, y: -42 }, { x: 20, y: -36 }], ramp.metal[3], 4);
+    line(ctx, [{ x: -20, y: -31 }, { x: 30, y: -27 }], c.trim, 3);
+    cel(ctx, [
+      { x: 48, y: -36 }, { x: 86, y: -32 }, { x: 91, y: -10 }, { x: 54, y: -8 },
+    ], ramp.hair, { base: 2, shadow: 1, light: 3, lineW: 2 });
+    cel(ctx, [
+      { x: 60, y: -47 }, { x: 92, y: -43 }, { x: 99, y: -18 }, { x: 72, y: -12 }, { x: 58, y: -29 },
+    ], skin, { base: 3, shadow: 2, light: 4, lineW: 2.2 });
+    line(ctx, [{ x: 78, y: -33 }, { x: 88, y: -23 }], '#160f20', 3);
+    line(ctx, [{ x: 88, y: -33 }, { x: 78, y: -23 }], '#160f20', 3);
+    cel(ctx, [
+      { x: 54, y: -49 }, { x: 88, y: -54 }, { x: 99, y: -43 }, { x: 65, y: -39 },
+    ], ramp.metal, { base: 2, shadow: 1, light: 3, lineW: 2 });
+    cel(ctx, [
+      { x: 70, y: -60 }, { x: 81, y: -60 }, { x: 80, y: -49 }, { x: 71, y: -49 },
+    ], ramp.clothMain, { base: 3, shadow: 2, light: 4, lineW: 1.8 });
+    line(ctx, [{ x: 30, y: -6 }, { x: 96, y: -12 }], OUT, 10);
+    line(ctx, [{ x: 30, y: -6 }, { x: 96, y: -12 }], ramp.wood[2], 7);
+    cel(ctx, [
+      { x: 88, y: -27 }, { x: 119, y: -25 }, { x: 121, y: -6 }, { x: 90, y: -4 },
+    ], ramp.metal, { base: 2, shadow: 1, light: 3, lineW: 2.2 });
   }
 }
 
@@ -783,37 +758,34 @@ function makeCanvas(w, h) {
   return cv;
 }
 
-// Render one fighter (whole figure + unified outline) into the
-// caller's world transform. rig comes from render.js solveRig.
+// Render one fighter (hand-drawn cel figure + unified outer
+// outline) into the caller's world transform. The figure is
+// painted at SS supersample into an offscreen canvas, then
+// blitted down for clean edges. rig comes from render.js.
 export function drawWholeFighter(ctx, f, rig, opts = {}) {
   const fig = opts.figCanvas;
   const sil = opts.silCanvas;
   const fx = fig.getContext('2d');
   const sx = sil.getContext('2d');
   fx.setTransform(1, 0, 0, 1, 0, 0);
-  fx.clearRect(0, 0, FIG_W, FIG_H);
+  fx.clearRect(0, 0, FIG_W * SS, FIG_H * SS);
+  fx.scale(SS, SS);
   fx.translate(ORIGIN.x, ORIGIN.y);
   if (f.squash > 0) fx.scale(1, 0.96);
 
   const down = f.state === STATE.KO || f.state === STATE.KNOCKDOWN;
   if (down) drawDownFigure(fx, f);
-  else if (f.id === 'wizard') drawWizard(fx, f, rig, f.flash > 0);
-  else drawDwarf(fx, f, rig, f.flash > 0);
+  else if (f.id === 'wizard') drawWizard(fx, f, rig);
+  else drawDwarf(fx, f, rig);
 
-  // Rim light on the back-top silhouette edge: warm strokes
-  // along the head/back outline area (drawn on the figure,
-  // clipped by the silhouette pass below is not needed since
-  // strokes sit just inside the masses).
-  // (Rim is baked into head/robe highlights above.)
-
-  // Silhouette for the unified outline.
+  // Silhouette for the unified outer outline.
   sx.setTransform(1, 0, 0, 1, 0, 0);
-  sx.clearRect(0, 0, FIG_W, FIG_H);
+  sx.clearRect(0, 0, FIG_W * SS, FIG_H * SS);
   sx.globalCompositeOperation = 'source-over';
   sx.drawImage(fig, 0, 0);
   sx.globalCompositeOperation = 'source-in';
   sx.fillStyle = OUT;
-  sx.fillRect(0, 0, FIG_W, FIG_H);
+  sx.fillRect(0, 0, FIG_W * SS, FIG_H * SS);
   sx.globalCompositeOperation = 'source-over';
 
   ctx.save();
@@ -829,23 +801,23 @@ export function drawWholeFighter(ctx, f, rig, opts = {}) {
   ctx.beginPath();
   ctx.ellipse(0, 4, f.def.width * (down ? 1.25 : 0.62) * shadowScale, 7 * shadowScale, 0, 0, TAU);
   ctx.fill();
-  // Unified outline: silhouette in 8 directions.
-  const o = 2.2;
+  // Unified outer outline: silhouette in 8 directions.
+  const o = 2;
   for (const [ox, oy] of [[o, 0], [-o, 0], [0, o], [0, -o], [o * 0.7, o * 0.7], [-o * 0.7, o * 0.7], [o * 0.7, -o * 0.7], [-o * 0.7, -o * 0.7]]) {
-    ctx.drawImage(sil, -ORIGIN.x + ox, -ORIGIN.y + oy);
+    ctx.drawImage(sil, -ORIGIN.x + ox, -ORIGIN.y + oy, FIG_W, FIG_H);
   }
-  ctx.drawImage(fig, -ORIGIN.x, -ORIGIN.y);
+  ctx.drawImage(fig, -ORIGIN.x, -ORIGIN.y, FIG_W, FIG_H);
   // Hit flash: white silhouette wash over the figure.
   if (f.flash > 0) {
-    sx.clearRect(0, 0, FIG_W, FIG_H);
+    sx.clearRect(0, 0, FIG_W * SS, FIG_H * SS);
     sx.drawImage(fig, 0, 0);
     sx.globalCompositeOperation = 'source-in';
     sx.fillStyle = '#ffffff';
-    sx.fillRect(0, 0, FIG_W, FIG_H);
+    sx.fillRect(0, 0, FIG_W * SS, FIG_H * SS);
     sx.globalCompositeOperation = 'source-over';
     ctx.save();
     ctx.globalAlpha = 0.75;
-    ctx.drawImage(sil, -ORIGIN.x, -ORIGIN.y);
+    ctx.drawImage(sil, -ORIGIN.x, -ORIGIN.y, FIG_W, FIG_H);
     ctx.restore();
   }
   // Block ward shield (smooth, in front of the figure).
@@ -865,10 +837,10 @@ export function drawWholeFighter(ctx, f, rig, opts = {}) {
 }
 
 export function makeFighterCanvases() {
-  return { figCanvas: makeCanvas(FIG_W, FIG_H), silCanvas: makeCanvas(FIG_W, FIG_H) };
+  return { figCanvas: makeCanvas(FIG_W * SS, FIG_H * SS), silCanvas: makeCanvas(FIG_W * SS, FIG_H * SS) };
 }
 
-// Smooth portrait bust for the HUD (same head art, scaled).
+// Hand-drawn portrait bust for the HUD (same head art, scaled).
 export function makePortrait(f) {
   const size = 192;
   const cv = makeCanvas(size, size);
@@ -883,25 +855,25 @@ export function makePortrait(f) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   // Shoulders.
-  blob(ctx, [
+  cel(ctx, [
     { x: 18, y: size }, { x: 34, y: size * 0.62 }, { x: size / 2, y: size * 0.56 },
     { x: size - 34, y: size * 0.62 }, { x: size - 18, y: size },
-  ], f.id === 'wizard' ? ramp.clothMain[3] : ramp.metal[2]);
+  ], f.id === 'wizard' ? ramp.clothMain : ramp.metal, { base: 2, shadow: 1, light: 3, lineW: 2.4 });
   const fake = { ...f, state: STATE.IDLE };
   if (f.id === 'wizard') {
-    blob(ctx, [
+    cel(ctx, [
       { x: size / 2 - 30, y: size * 0.52 }, { x: size / 2 + 30, y: size * 0.5 },
       { x: size / 2 + 20, y: size * 0.86 }, { x: size / 2, y: size * 0.98 },
       { x: size / 2 - 18, y: size * 0.86 },
-    ], ramp.hair[3]);
-    drawWizardHead(ctx, fake, { x: size / 2, y: size * 0.42 }, ramp.skin, ramp.hair, ramp.clothMain, c);
+    ], ramp.hair, { base: 3, shadow: 2, light: 4, lineW: 2 });
+    drawWizardHead(ctx, fake, { x: size / 2, y: size * 0.42, r: 34 }, ramp.skin, ramp.hair, ramp.clothMain, c);
   } else {
-    blob(ctx, [
+    cel(ctx, [
       { x: size / 2 - 36, y: size * 0.55 }, { x: size / 2 + 36, y: size * 0.53 },
       { x: size / 2 + 26, y: size * 0.9 }, { x: size / 2, y: size },
       { x: size / 2 - 24, y: size * 0.9 },
-    ], ramp.hair[2]);
-    drawDwarfHead(ctx, fake, { x: size / 2, y: size * 0.44 }, ramp.skin, ramp.hair, ramp.metal, c);
+    ], ramp.hair, { base: 2, shadow: 1, light: 3, lineW: 2 });
+    drawDwarfHead(ctx, fake, { x: size / 2, y: size * 0.44, r: 44 }, ramp.skin, ramp.hair, ramp.metal, c);
   }
   return cv;
 }
